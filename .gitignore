@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Virtualenvs
+.venv/
+venv/
+env/
+
+# Delphi
+.cache/
+*.png
+!docs/*.png
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/

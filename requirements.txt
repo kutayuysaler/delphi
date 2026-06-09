@@ -1,0 +1,11 @@
+# Core — enough to run the full backtest + forecast + CLI offline.
+numpy>=1.23
+pandas>=1.5
+scikit-learn>=1.1
+matplotlib>=3.6
+
+# Optional extras (install as needed):
+#   pip install -e '.[llm]'       # LLM narrative via the Anthropic SDK
+#   pip install -e '.[app]'       # Streamlit dashboard
+#   pip install -e '.[realdata]'  # live Zillow ZHVI data
+#   pip install -e '.[dev]'       # pytest
