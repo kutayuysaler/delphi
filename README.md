@@ -4,6 +4,17 @@
 
 Most forecasting demos hand you a confident line into the future and hope you don't ask how it did in the past. Delphi does the opposite: ask it a plain-English question, and it returns a forecast that ships with **calibrated prediction intervals**, a **walk-forward backtest**, and a **grounded report whose every number is computed from the data** — never invented. If the model can't beat a random walk, the report says so.
 
+## The idea in 30 seconds
+
+Anyone can draw a line going up and call it a forecast. The hard questions are the ones a forecast usually dodges:
+
+1. **"How wrong are you, typically?"** — Before answering, Delphi rewinds history and makes the same forecast at 21 past moments where it can check the answer. Your forecast arrives with that track record attached.
+2. **"Compared to what?"** — Every model must beat *"assume nothing changes"* (the random walk). Most don't, most of the time. When the lazy guess wins, Delphi tells you instead of hiding it.
+3. **"What's the realistic range?"** — The shaded band isn't a textbook formula; it's sized from the method's *actual past misses*, so "80%" means it really contained the truth about 80% of the time.
+4. **"Which method should forecast?"** — Five compete. The winner is picked on older data and scored on newer data it never saw — like hiring after a work trial, then judging by the first months on the job, not the trial it was coached for.
+
+Every report leads with a plain-English summary; the full quant detail follows for those who want it.
+
 ![Delphi forecast](docs/forecast.png)
 
 ```text
@@ -12,6 +23,19 @@ $ delphi forecast "where are Austin home prices headed over the next 12 months?"
 Question: where are Austin home prices headed over the next 12 months?
 Series:   Austin home value index  [source: synthetic]
 History:  180 months, 2011-07-01 -> 2026-06-01
+
+IN PLAIN ENGLISH
+  Austin home value index is forecast to rise about 11% over the next 12
+  months, to around 806,573 USD. Based on how wrong this method has actually
+  been before, the true value should land between 762,211 USD and 853,517
+  USD about 80% of the time. Before showing you this, Delphi re-ran the same
+  method at 21 points in the past and compared its predictions to what
+  really happened: it was typically off by 2.1%, versus 6.1% for simply
+  assuming nothing changes. So the method has earned some trust here — its
+  past misses were 65% smaller than the lazy guess. (5 forecasting methods
+  competed for this job on older data; SARIMAX(1,1,1)x(0,1,1,12) won, and
+  the track record above comes from newer data it had never seen during the
+  tryout.)
 
 FORECAST  (12 months -> 2027-06-01)
   last observed : 724,960 USD
@@ -66,6 +90,19 @@ Question: where is US inflation headed over the next 12 months?
 Series:   US Consumer Price Index (CPIAUCSL)  [source: FRED (CPIAUCSL)]
 History:  180 months, 2011-05-01 -> 2026-04-01
 
+IN PLAIN ENGLISH
+  US Consumer Price Index (CPIAUCSL) is forecast to rise about 3% over the
+  next 12 months, to around 341 index 1982-84=100. Based on how wrong this
+  method has actually been before, the true value should land between 326
+  index 1982-84=100 and 357 index 1982-84=100 about 80% of the time. Before
+  showing you this, Delphi re-ran the same method at 21 points in the past
+  and compared its predictions to what really happened: it was typically off
+  by 1.1%, versus 2.3% for simply assuming nothing changes. So the method
+  has earned some trust here — its past misses were 52% smaller than the
+  lazy guess. (5 forecasting methods competed for this job on older data;
+  drift (random walk + drift) won, and the track record above comes from
+  newer data it had never seen during the tryout.)
+
 FORECAST  (12 months -> 2027-04-01)
   last observed : 332 index 1982-84=100
   point         : 341 index 1982-84=100  (+2.7%)
@@ -102,7 +139,20 @@ There are a hundred "predict the price" repos. Delphi is built around three comm
 
 1. **It always backtests before it answers — and the backtest picks the forecaster, honestly.** Every forecast is preceded by a walk-forward replay of history, benchmarked against a random walk, and by default (`--model auto`) the winner among five candidates (GBM, SARIMAX, drift, seasonal naive, naive) produces the headline forecast. Selection is **nested**: the winner is chosen on earlier origins and its reported skill comes from later origins it was never selected on — so the skill number carries no winner's-curse optimism. `delphi backtest` shows the full leaderboard.
 2. **Honest, calibrated uncertainty.** The prediction band isn't a textbook ±1.96σ assumption. By default it's a **split-conformal interval with the finite-sample correction**, built from the model's own out-of-sample log errors at each horizon — and its coverage claim is *checked*, not asserted: the leaderboard's holdout column builds the band from earlier origins only and scores it on later ones. Calibration happens in **log space** because on a growing price series level-space (USD) errors scale with the price level; bands calibrated in dollars on cheap early years are systematically too narrow later. (Delphi's own holdout check is what catches that mistake — it's how we caught it.) An asymmetric `--intervals empirical` band is available when you want signed-error quantiles that capture bias.
-3. **Grounded by design.** The report is generated from a dict of computed facts. No figure appears that isn't a backtest metric, a data fact, or a model output. The optional LLM narrator only ever rewrites *those same facts* into prose — it is structurally incapable of making a number up.
+3. **Grounded by design.** The report is generated from a dict of computed facts. No figure appears that isn't a backtest metric, a data fact, or a model output. Even the plain-English summary is assembled from those computed numbers, so the friendly version can never drift from the honest one. The optional LLM narrator only ever rewrites *those same facts* into prose — it is structurally incapable of making a number up.
+
+## The jargon, translated
+
+| Term in the report | What it actually means |
+|---|---|
+| **Walk-forward backtest** | Rewind to a past month, forecast forward using only data available *then*, check against what really happened. Repeat at many past moments ("origins"). No peeking at the future. |
+| **Random walk / naive** | The laziest possible forecast: "it'll stay exactly where it is." Surprisingly hard to beat — any method that can't is worthless, so it's the benchmark everywhere here. |
+| **MAPE** | "Typically off by X%." The average percentage miss across all backtested forecasts. |
+| **MASE** | The same misses measured in units of a one-*month* naive error. Over a 12-month horizon a MASE above 1 is normal — compare it to the random walk's MASE on the same horizon, not to 1. |
+| **vs naive / skill** | How much smaller the model's misses were than the random walk's, over the same horizon. The single most important number in the report. |
+| **Conformal interval** | A range sized from the method's *actual past misses* (with a small-sample safety correction), instead of a textbook ±σ assumption. That's why "80%" is a checked claim, not a vibe. |
+| **Holdout coverage** | The check itself: build the band from earlier origins only, then count how often later reality landed inside. If an "80%" band covers 50%, you'd see it in the leaderboard. |
+| **Nested selection** | The model that forecasts is picked on older data and scored on newer data it never saw — like judging a hire by their first months on the job, not by the work trial they were coached for. Removes "winner's curse" optimism. |
 
 ## Quickstart
 

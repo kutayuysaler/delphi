@@ -44,8 +44,21 @@ st.pyplot(fig)
 
 st.markdown(render_markdown(facts))
 
-mase = facts["mase"]
-(st.success if mase < 1 else st.warning)(
-    f"MASE {mase:.3f} — the model {'beats' if mase < 1 else 'does not beat'} a random walk "
-    f"({facts['skill_vs_naive']:+.1f}% MAE vs naive)."
+skill = facts["skill_vs_naive"]
+(st.success if skill > 0 else st.warning)(
+    f"The model {'beats' if skill > 0 else 'does NOT beat'} the random-walk forecast "
+    f"({skill:+.1f}% MAE vs naive)."
 )
+
+with st.expander("How do I read this?"):
+    st.markdown(
+        "- **The blue line** is the most likely path; **the shaded band** is where the "
+        "value should land about 80% of the time. The band is sized from this method's "
+        "*actual past misses* on this series — not a textbook formula.\n"
+        "- **Typical miss (MAPE)**: before forecasting, Delphi replayed history and "
+        "measured how far off this method was, on average, at moments it hadn't seen.\n"
+        "- **vs naive**: how much smaller those misses were than 'assume nothing "
+        "changes' — the bar any forecast must clear to be worth anything.\n"
+        "- **Model 'auto'**: five methods compete on older data; the winner forecasts, "
+        "and its report card comes from newer data it never saw during selection."
+    )

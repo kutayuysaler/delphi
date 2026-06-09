@@ -50,6 +50,19 @@ def test_grounded_facts_are_complete():
     assert facts["model_selection"] == "fixed"
 
 
+def test_report_has_plain_english_section():
+    from delphi.report import render_plain, render_text
+
+    fc = run_forecast(source="synthetic", region="Testville", model="gbm")
+    facts = grounded_facts(fc, question="test?")
+    txt = render_text(facts)
+    assert "IN PLAIN ENGLISH" in txt
+    plain = render_plain(facts)
+    # the friendly version must state the band and the track record, grounded
+    assert f"{facts['mape']:.1f}%" in plain
+    assert f"{facts['naive_mape']:.1f}%" in plain
+
+
 def test_pinball_loss_runs():
     a = np.array([100.0, 101.0, 102.0])
     lo = np.array([95.0, 96.0, 97.0])

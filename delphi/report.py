@@ -7,6 +7,8 @@ output. The optional LLM layer (see :mod:`delphi.agent.llm`) only ever rewrites
 """
 from __future__ import annotations
 
+import textwrap
+
 import pandas as pd
 
 from .forecast import Forecast
@@ -55,6 +57,7 @@ def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
         "interval_low": float(fc.lower[-1]),
         "interval_high": float(fc.upper[-1]),
         "model": fc.model_name,
+        "candidates": fc.selected_from,
         "model_selection": (
             f"auto (best walk-forward MAE of {fc.selected_from} candidates)"
             if fc.selected_from else "fixed"
@@ -78,6 +81,49 @@ def _fmt(v: float, units: str) -> str:
     return f"{v:,.{decimals}f} {units}".strip()
 
 
+def render_plain(f: dict) -> str:
+    """A 3–4 sentence summary for non-specialists. Same facts, zero jargon —
+    this is generated from the computed numbers, exactly like the rest of the
+    report, so the friendly version can't drift from the honest one."""
+    pct = int(round(f["level"] * 100))
+    chg = f["pct_change"]
+    if chg > 0.5:
+        direction = f"rise about {chg:.0f}%"
+    elif chg < -0.5:
+        direction = f"fall about {abs(chg):.0f}%"
+    else:
+        direction = "stay roughly flat"
+
+    sentences = [
+        (f"{f['series_name']} is forecast to {direction} over the next "
+         f"{f['horizon']} months, to around {_fmt(f['forecast_value'], f['units'])}. "
+         f"Based on how wrong this method has actually been before, the true value "
+         f"should land between {_fmt(f['interval_low'], f['units'])} and "
+         f"{_fmt(f['interval_high'], f['units'])} about {pct}% of the time."),
+        (f"Before showing you this, Delphi re-ran the same method at "
+         f"{f['backtest_origins']} points in the past and compared its predictions "
+         f"to what really happened: it was typically off by {f['mape']:.1f}%, versus "
+         f"{f['naive_mape']:.1f}% for simply assuming nothing changes."),
+    ]
+    if f["skill_vs_naive"] > 0:
+        sentences.append(
+            f"So the method has earned some trust here — its past misses were "
+            f"{f['skill_vs_naive']:.0f}% smaller than the lazy guess."
+        )
+    else:
+        sentences.append(
+            "Honestly, the lazy no-change guess did better in the past — "
+            "treat this forecast with extra skepticism."
+        )
+    if f.get("metrics_scope") == "validation" and f.get("candidates"):
+        sentences.append(
+            f"({f['candidates']} forecasting methods competed for this job on older "
+            f"data; {f['model']} won, and the track record above comes from newer "
+            f"data it had never seen during the tryout.)"
+        )
+    return " ".join(sentences)
+
+
 def render_text(f: dict) -> str:
     """A plain-text, fully grounded forecast report."""
     verdict = "beats" if f["skill_vs_naive"] > 0 else "does NOT beat"
@@ -86,6 +132,10 @@ def render_text(f: dict) -> str:
         f"Question: {f['question'] or '(none — using region/horizon flags)'}",
         f"Series:   {f['series_name']}  [source: {f['source']}]",
         f"History:  {f['n_obs']} months, {f['history_start']} -> {f['history_end']}",
+        "",
+        "IN PLAIN ENGLISH",
+        textwrap.fill(render_plain(f), width=76,
+                      initial_indent="  ", subsequent_indent="  "),
         "",
         f"FORECAST  ({f['horizon']} months -> {f['forecast_end_date']})",
         f"  last observed : {_fmt(f['last_value'], f['units'])}",
@@ -139,6 +189,8 @@ def render_markdown(f: dict) -> str:
     verdict = "beats" if f["skill_vs_naive"] > 0 else "does **not** beat"
     pct = int(round(f["level"] * 100))
     return "\n".join([
+        f"> **In plain English:** {render_plain(f)}",
+        "",
         f"**{f['series_name']}** · source: `{f['source']}` · {f['n_obs']} months "
         f"({f['history_start']} → {f['history_end']})",
         "",
