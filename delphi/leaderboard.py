@@ -6,6 +6,8 @@ choice of headline model is itself a measured, reproducible claim.
 """
 from __future__ import annotations
 
+import math
+
 from .backtest import holdout_coverage, walk_forward
 from .data import Series
 from .models import (
@@ -30,6 +32,25 @@ def default_models() -> list:
     return cands
 
 
+def evaluate_models(
+    series: Series,
+    horizon: int = 12,
+    min_train: int = 48,
+    step: int = 6,
+    models: list | None = None,
+) -> list[tuple]:
+    """Run every candidate through an identical walk-forward backtest.
+
+    Returns ``[(factory, BacktestResult), ...]`` — the raw material for both
+    the leaderboard table and auto-selection of the headline model.
+    """
+    return [
+        (factory, walk_forward(series, factory, horizon=horizon,
+                               min_train=min_train, step=step))
+        for factory in (models or default_models())
+    ]
+
+
 def run_leaderboard(
     series: Series,
     horizon: int = 12,
@@ -40,8 +61,8 @@ def run_leaderboard(
 ) -> list[dict]:
     """Backtest every model identically and return rows sorted by MAE (best first)."""
     rows = []
-    for factory in models or default_models():
-        bt = walk_forward(series, factory, horizon=horizon, min_train=min_train, step=step)
+    for factory, bt in evaluate_models(series, horizon=horizon, min_train=min_train,
+                                       step=step, models=models):
         rows.append({
             "model": factory.name,
             "mae": bt.metrics["mae"],
@@ -64,6 +85,11 @@ def render_leaderboard(rows: list[dict], series: Series, horizon: int, level: fl
     )
     lines = [head, "-" * len(head.splitlines()[-1])]
     for r in rows:
+        if not math.isfinite(r["mape"]):
+            # a model can blow up (e.g. SARIMAX extrapolating near-zero rates);
+            # say so instead of printing inf — it sorts last and never auto-wins
+            lines.append(f"{r['model']:<28} {'— diverged on this series —':>42}")
+            continue
         cov = f"{r['coverage']:.1f}%" if r["coverage"] == r["coverage"] else "n/a"
         lines.append(
             f"{r['model']:<28} {r['mape']:>6.2f}% {r['mase']:>6.2f} "

@@ -12,7 +12,8 @@ from delphi.report import grounded_facts
 
 
 def test_model_beats_random_walk_on_momentum():
-    fc = run_forecast(source="synthetic", region="Testville", horizon=12, n_months=180)
+    fc = run_forecast(source="synthetic", region="Testville", horizon=12, n_months=180,
+                      model="gbm")
     # Beating the random walk means lower error than the naive *forecast* over the
     # same horizon — not MASE < 1 (MASE is one-step-scaled, so > 1 is normal at h=12).
     assert fc.backtest.metrics["mae"] < fc.backtest.naive_metrics["mae"]
@@ -21,7 +22,7 @@ def test_model_beats_random_walk_on_momentum():
 
 
 def test_prediction_band_is_ordered_and_positive_width():
-    fc = run_forecast(source="synthetic", region="Testville", horizon=12)
+    fc = run_forecast(source="synthetic", region="Testville", horizon=12, model="gbm")
     assert np.all(fc.upper > fc.lower)
     assert fc.lower.shape == fc.point.shape == fc.upper.shape
 
@@ -34,16 +35,19 @@ def test_interval_coverage_is_in_the_ballpark():
     # growing series.
     from delphi.backtest import holdout_coverage
 
-    fc = run_forecast(source="synthetic", region="Coverington", horizon=12, level=0.80)
+    fc = run_forecast(source="synthetic", region="Coverington", horizon=12, level=0.80,
+                      model="gbm")
     cov = holdout_coverage(fc.backtest, level=0.80)  # conformal method by default
     assert 70.0 <= cov <= 100.0
 
 
 def test_grounded_facts_are_complete():
-    fc = run_forecast(source="synthetic", region="Testville")
+    fc = run_forecast(source="synthetic", region="Testville", model="gbm")
     facts = grounded_facts(fc, question="test?")
-    for key in ("forecast_value", "mase", "skill_vs_naive", "interval_low", "interval_high"):
+    for key in ("forecast_value", "mase", "skill_vs_naive", "interval_low",
+                "interval_high", "yoy_at_horizon_pct", "model_selection"):
         assert key in facts
+    assert facts["model_selection"] == "fixed"
 
 
 def test_pinball_loss_runs():
@@ -55,9 +59,9 @@ def test_pinball_loss_runs():
 
 def test_conformal_band_is_symmetric_and_at_least_as_wide():
     emp = run_forecast(source="synthetic", region="Testville", horizon=12,
-                       intervals="empirical")
+                       intervals="empirical", model="gbm")
     conf = run_forecast(source="synthetic", region="Testville", horizon=12,
-                        intervals="conformal")
+                        intervals="conformal", model="gbm")
     # bands are multiplicative: conformal is symmetric in log space
     np.testing.assert_allclose(conf.upper / conf.point, conf.point / conf.lower)
     # the finite-sample correction makes conformal the conservative band on
@@ -74,3 +78,48 @@ def test_leaderboard_ranks_gbm_above_naive():
     names = [r["model"] for r in rows]
     assert names.index("gradient-boosted momentum") < names.index("naive (random walk)")
     assert rows[0]["mae"] <= rows[-1]["mae"]  # sorted best-first
+
+
+def test_auto_select_uses_leaderboard_winner():
+    from delphi.data import load_series
+    from delphi.leaderboard import run_leaderboard
+
+    fc = run_forecast(source="synthetic", region="Testville", horizon=12,
+                      n_months=120, min_train=60, step=12, model="auto")
+    series = load_series("synthetic", "Testville", 120)
+    rows = run_leaderboard(series, horizon=12, min_train=60, step=12)
+    assert fc.model_name == rows[0]["model"]
+    assert fc.selected_from == len(rows)
+    facts = grounded_facts(fc)
+    assert facts["model_selection"].startswith("auto")
+
+
+def test_fred_parses_cached_csv(tmp_path, monkeypatch):
+    import pandas as pd
+
+    import delphi.data as d
+
+    monkeypatch.setattr(d, "CACHE_DIR", tmp_path)
+    dates = pd.date_range("2010-01-01", periods=60, freq="MS")
+    (tmp_path / "fred_FAKE.csv").write_text(
+        "observation_date,FAKE\n"
+        + "\n".join(f"{dt.date()},{100 + i * 0.3:.2f}" for i, dt in enumerate(dates))
+    )
+    s = d.load_series("fred", series_id="FAKE", n_months=48)
+    assert len(s) == 48
+    assert "FAKE" in s.name
+    assert (s.values.to_numpy() > 0).all()
+
+
+def test_fred_live_or_skip():
+    import pytest
+
+    from delphi.data import load_series
+
+    try:
+        s = load_series("fred", series_id="CPIAUCSL", n_months=120)
+    except Exception as exc:
+        pytest.skip(f"FRED unreachable from this environment: {exc}")
+    assert len(s) == 120
+    assert (s.values.to_numpy() > 0).all()
+    assert "CPI" in s.name

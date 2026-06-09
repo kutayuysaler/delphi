@@ -15,12 +15,21 @@ st.set_page_config(page_title="Delphi", layout="centered")
 st.title("Delphi — backtested forecasting")
 st.caption("A forecast that ships with its own walk-forward report card.")
 
-col1, col2, col3 = st.columns(3)
+col1, col2, col3, col4 = st.columns(4)
 region = col1.text_input("Region", "Austin")
 horizon = col2.slider("Horizon (months)", 3, 36, 12)
 level = col3.slider("Interval", 0.50, 0.95, 0.80, 0.05)
+model = col4.selectbox("Model", ["auto", "gbm", "sarimax", "drift"], index=1,
+                       help="auto = walk-forward bake-off picks the forecaster (slower)")
 
-fc = run_forecast(source="synthetic", region=region, horizon=horizon, level=level)
+
+@st.cache_data(show_spinner="walk-forward backtesting...")
+def _run(region: str, horizon: int, level: float, model: str):
+    return run_forecast(source="synthetic", region=region, horizon=horizon,
+                        level=level, model=model)
+
+
+fc = _run(region, horizon, level, model)
 facts = grounded_facts(fc, question=f"Where is {region} headed over {horizon} months?")
 
 fig, ax = plt.subplots(figsize=(9, 4.5))

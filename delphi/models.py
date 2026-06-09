@@ -159,3 +159,14 @@ class GBMForecaster:
             level *= float(np.exp(r_hat))
             out.append(level)
         return np.asarray(out)
+
+
+# CLI-facing names for every forecaster (``--model`` flag; "auto" selects the
+# walk-forward winner — see delphi.forecast.run_forecast).
+MODEL_REGISTRY = {
+    "gbm": GBMForecaster,
+    "sarimax": SARIMAXForecaster,
+    "drift": DriftForecaster,
+    "seasonal-naive": SeasonalNaiveForecaster,
+    "naive": NaiveForecaster,
+}

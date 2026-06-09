@@ -7,7 +7,21 @@ output. The optional LLM layer (see :mod:`delphi.agent.llm`) only ever rewrites
 """
 from __future__ import annotations
 
+import pandas as pd
+
 from .forecast import Forecast
+
+
+def _yoy_at_horizon(fc: Forecast) -> float | None:
+    """Implied year-over-year % change at the forecast horizon's end, computed
+    against the value 12 months prior (a historical value when horizon <= 12,
+    an earlier forecast point when horizon > 12)."""
+    combined = pd.concat([fc.series.values, pd.Series(fc.point, index=fc.index)])
+    ref = fc.index[-1] - pd.DateOffset(months=12)
+    base = combined.get(ref)
+    if base is None or base != base or base <= 0:
+        return None
+    return float((float(fc.point[-1]) / float(base) - 1) * 100)
 
 
 def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
@@ -29,10 +43,15 @@ def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
         "last_value": last,
         "forecast_value": end,
         "pct_change": (end / last - 1) * 100,
+        "yoy_at_horizon_pct": _yoy_at_horizon(fc),
         "level": fc.level,
         "interval_low": float(fc.lower[-1]),
         "interval_high": float(fc.upper[-1]),
         "model": fc.model_name,
+        "model_selection": (
+            f"auto (best walk-forward MAE of {fc.selected_from} candidates)"
+            if fc.selected_from else "fixed"
+        ),
         "interval_method": fc.interval_method,
         "backtest_origins": bt.n_origins,
         "mae": bt.metrics["mae"],
@@ -46,7 +65,8 @@ def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
 
 
 def _fmt(v: float, units: str) -> str:
-    return f"{v:,.0f} {units}".strip()
+    decimals = 0 if abs(v) >= 100 else 2  # 332 index points, but 4.24 %
+    return f"{v:,.{decimals}f} {units}".strip()
 
 
 def render_text(f: dict) -> str:
@@ -62,11 +82,24 @@ def render_text(f: dict) -> str:
         f"  last observed : {_fmt(f['last_value'], f['units'])}",
         f"  point         : {_fmt(f['forecast_value'], f['units'])}  ({f['pct_change']:+.1f}%)",
         f"  {pct}% interval  : {_fmt(f['interval_low'], f['units'])} – {_fmt(f['interval_high'], f['units'])}",
+    ]
+    if f.get("yoy_at_horizon_pct") is not None:
+        lines.append(f"  implied YoY   : {f['yoy_at_horizon_pct']:+.1f}% at horizon end")
+    lines += [
         "",
         f"BACKTEST  (walk-forward, {f['backtest_origins']} origins, model: {f['model']})",
         f"  MAPE          : {f['mape']:.2f}%   (random walk: {f['naive_mape']:.2f}%)",
         f"  MASE          : {f['mase']:.2f}    (random walk: {f['naive_mase']:.2f}; lower is better)",
         f"  verdict       : model {verdict} the random-walk forecast by {f['skill_vs_naive']:.1f}% MAE",
+    ]
+    if f.get("model_selection", "").startswith("auto"):
+        lines.append(
+            f"  selection     : {f['model_selection']}"
+        )
+        lines.append(
+            "                  (selected on this same backtest — treat skill as slightly optimistic)"
+        )
+    lines += [
         "",
     ]
     if f.get("interval_method") == "conformal":

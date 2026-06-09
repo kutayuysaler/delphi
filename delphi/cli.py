@@ -1,7 +1,9 @@
 """Delphi CLI: turn a question into a backtested, grounded forecast.
 
     delphi forecast "where are Austin home prices headed over the next 12 months?"
+    delphi forecast "where is US inflation headed over the next year?"   # FRED CPI
     delphi forecast --region "Denver" --horizon 24 --plot denver.png
+    delphi forecast "..." --model gbm             # pin a model (default: auto bake-off)
     delphi forecast "..." --intervals empirical   # asymmetric signed-error band
     delphi forecast "..." --llm                   # add an LLM narrative
     delphi backtest "Austin housing"              # model leaderboard
@@ -15,9 +17,26 @@ import sys
 
 from .data import load_series
 from .forecast import run_forecast
+from .models import MODEL_REGISTRY
 from .report import grounded_facts, render_text
 
 _DEFAULT_REGION = "Sample City"
+
+# Plain-English macro questions route to FRED series (network required).
+_MACRO_ROUTES = [
+    (r"\binflation\b|\bcpi\b|consumer price", "CPIAUCSL"),
+    (r"\bunemployment\b|\bjobless\b", "UNRATE"),
+    (r"fed(?:eral)? funds|policy rate|interest rate", "FEDFUNDS"),
+]
+
+
+def _route_series(question: str | None) -> str | None:
+    if not question:
+        return None
+    for pattern, series_id in _MACRO_ROUTES:
+        if re.search(pattern, question, re.IGNORECASE):
+            return series_id
+    return None
 
 _HOUSING_KW = r"(?:home|house|housing|real\s+estate|property|price)"
 _PLACE = r"[A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+)*"
@@ -53,10 +72,14 @@ def _add_common_flags(p: argparse.ArgumentParser) -> None:
                    help="plain-English question (region + horizon are parsed from it)")
     p.add_argument("--region", default=_DEFAULT_REGION)
     p.add_argument("--horizon", type=int, default=None, help="months ahead (default 12)")
-    p.add_argument("--source", default="synthetic", choices=["synthetic", "zillow", "csv"])
+    p.add_argument("--source", default="synthetic",
+                   choices=["synthetic", "zillow", "csv", "fred"])
     p.add_argument("--csv", default=None, help="path for --source csv (date,value)")
+    p.add_argument("--series", default=None,
+                   help="FRED series id (e.g. CPIAUCSL, UNRATE); implies --source fred")
     p.add_argument("--level", type=float, default=0.80, help="interval coverage (0-1)")
-    p.add_argument("--n-months", type=int, default=180, help="synthetic history length")
+    p.add_argument("--n-months", type=int, default=180,
+                   help="modeling window in months, applied to every source (default 180)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -66,6 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     fp = sub.add_parser("forecast", help="forecast a monthly economic series")
     _add_common_flags(fp)
+    fp.add_argument("--model", default="auto", choices=["auto", *MODEL_REGISTRY],
+                    help="forecaster (default: auto — walk-forward winner takes the headline)")
     fp.add_argument("--intervals", default="conformal", choices=["conformal", "empirical"],
                     help="band construction from walk-forward log errors "
                          "(default: conformal — finite-sample corrected)")
@@ -80,18 +105,28 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _resolve(args) -> tuple[str, int]:
+def _resolve(args) -> tuple[str, str, int, str | None]:
+    """Resolve (source, region, horizon, series_id) from flags + question."""
     region = (args.region if args.region != _DEFAULT_REGION
               else _parse_region(args.question, args.region))
     horizon = args.horizon or _parse_horizon(args.question, 12)
-    return region, horizon
+    source, series_id = args.source, args.series
+    if series_id and source == "synthetic":
+        source = "fred"  # --series alone implies the FRED source
+    if not series_id and source == "synthetic":
+        routed = _route_series(args.question)
+        if routed:
+            source, series_id = "fred", routed
+    return source, region, horizon, series_id
 
 
 def _cmd_forecast(args) -> int:
-    region, horizon = _resolve(args)
-    fc = run_forecast(source=args.source, region=region, horizon=horizon,
+    source, region, horizon, series_id = _resolve(args)
+    if args.model == "auto":
+        print("backtesting candidate models (walk-forward bake-off)...", file=sys.stderr)
+    fc = run_forecast(source=source, region=region, horizon=horizon,
                       level=args.level, n_months=args.n_months, csv_path=args.csv,
-                      intervals=args.intervals)
+                      intervals=args.intervals, model=args.model, series_id=series_id)
     facts = grounded_facts(fc, question=args.question)
 
     if args.json:
@@ -117,8 +152,8 @@ def _cmd_forecast(args) -> int:
 def _cmd_backtest(args) -> int:
     from .leaderboard import render_leaderboard, run_leaderboard
 
-    region, horizon = _resolve(args)
-    series = load_series(args.source, region, args.n_months, args.csv)
+    source, region, horizon, series_id = _resolve(args)
+    series = load_series(source, region, args.n_months, args.csv, series_id)
     rows = run_leaderboard(series, horizon=horizon, level=args.level)
     print(render_leaderboard(rows, series, horizon, args.level))
     return 0

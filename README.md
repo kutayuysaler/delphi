@@ -15,17 +15,22 @@ History:  180 months, 2011-07-01 -> 2026-06-01
 
 FORECAST  (12 months -> 2027-06-01)
   last observed : 724,960 USD
-  point         : 815,196 USD  (+12.4%)
-  80% interval  : 763,558 USD – 870,325 USD
+  point         : 806,573 USD  (+11.3%)
+  80% interval  : 762,211 USD – 853,517 USD
+  implied YoY   : +11.3% at horizon end
 
-BACKTEST  (walk-forward, 21 origins, model: gradient-boosted momentum)
-  MAPE          : 2.40%   (random walk: 5.40%)
-  MASE          : 2.94    (random walk: 6.85; lower is better)
-  verdict       : model beats the random-walk forecast by 57.1% MAE
+BACKTEST  (walk-forward, 21 origins, model: SARIMAX(1,1,1)x(0,1,1,12))
+  MAPE          : 1.72%   (random walk: 5.40%)
+  MASE          : 2.24    (random walk: 6.85; lower is better)
+  verdict       : model beats the random-walk forecast by 67.3% MAE
+  selection     : auto (best walk-forward MAE of 5 candidates)
+                  (selected on this same backtest — treat skill as slightly optimistic)
 
 The 80% band is a split-conformal interval (finite-sample corrected)
 built from this model's absolute walk-forward errors at each horizon.
 ```
+
+Notice the model line: Delphi defaults to `--model auto`, which backtests five candidate forecasters and lets the walk-forward winner produce the headline forecast — here the classical SARIMAX earned the spot over the ML model. (And it says so out loud: selecting the winner on the same backtest you report is mildly optimistic — winner's curse — so the report flags it.)
 
 And every model has to survive the same gauntlet — `delphi backtest` ranks them all through an identical walk-forward eval, including an *out-of-sample* check that the intervals keep their promised coverage:
 
@@ -49,13 +54,51 @@ out-of-sample calibration check.
 
 (Yes — on this smooth series the classical SARIMAX beats the ML model. The leaderboard exists precisely so the headline model has to *earn* its spot rather than be assumed.)
 
-> The default data source is **synthetic** so the whole pipeline runs offline with zero credentials. Point it at real housing data with `--source zillow`, or any monthly series with `--source csv`.
+## Real data: ask it about the economy
+
+Macro questions route to live [FRED](https://fred.stlouisfed.org) data automatically (keyless CSV endpoint, stdlib-only fetch, cached). This is a **real forecast of US inflation** from actual CPI data:
+
+```text
+$ delphi forecast "where is US inflation headed over the next 12 months?"
+
+Question: where is US inflation headed over the next 12 months?
+Series:   US Consumer Price Index (CPIAUCSL)  [source: FRED (CPIAUCSL)]
+History:  180 months, 2011-05-01 -> 2026-04-01
+
+FORECAST  (12 months -> 2027-04-01)
+  last observed : 332 index 1982-84=100
+  point         : 341 index 1982-84=100  (+2.7%)
+  80% interval  : 326 index 1982-84=100 – 357 index 1982-84=100
+  implied YoY   : +2.7% at horizon end
+
+BACKTEST  (walk-forward, 21 origins, model: drift (random walk + drift))
+  MAPE          : 0.81%   (random walk: 1.64%)
+  MASE          : 3.13    (random walk: 6.45; lower is better)
+  verdict       : model beats the random-walk forecast by 51.4% MAE
+  selection     : auto (best walk-forward MAE of 5 candidates)
+                  (selected on this same backtest — treat skill as slightly optimistic)
+```
+
+![CPI forecast](docs/fred_cpi.png)
+
+Two honest things worth noticing. First, on real CPI the auto-select picked the humble **drift model** — it beat both the GBM and SARIMAX. Simple models win on smooth series, and Delphi doesn't pretend otherwise. Second, holdout coverage on real CPI runs **70–76% against the 80% target**: the calibration window includes the 2021-22 inflation surge, a genuine regime break, and conformal guarantees are only approximate under distribution shift. The leaderboard reports that number instead of hiding it.
+
+`"unemployment"` routes to UNRATE and `"interest rates"`/`"fed funds"` to FEDFUNDS; any monthly FRED series works explicitly via `--series ID`:
+
+```bash
+delphi forecast "where is US unemployment headed over the next year?"
+delphi backtest --series FEDFUNDS --horizon 6
+```
+
+(Run that last one: on fed funds **the random walk wins** — monetary policy isn't forecastable from its own history, and SARIMAX outright diverges on near-zero ZIRP-era rates, which the leaderboard reports as `— diverged on this series —` rather than pretending it produced a number.)
+
+> The default data source is **synthetic** so the whole pipeline runs offline with zero credentials. Ask a macro question and it pulls **live FRED data** (CPI, unemployment, fed funds — see below); point it at real housing data with `--source zillow`, or any monthly series with `--source csv`.
 
 ## Why this is different
 
 There are a hundred "predict the price" repos. Delphi is built around three commitments that make a forecast trustworthy:
 
-1. **It always backtests before it answers.** Every forecast is preceded by a walk-forward replay of history and benchmarked against a random walk. The verdict — *did we actually add value?* — is reported up front, in the model's own error units. `delphi backtest` extends this into a full model leaderboard (GBM, SARIMAX, drift, seasonal naive, naive) run through the identical eval.
+1. **It always backtests before it answers — and the backtest picks the forecaster.** Every forecast is preceded by a walk-forward replay of history, benchmarked against a random walk, and by default (`--model auto`) the walk-forward winner among five candidates (GBM, SARIMAX, drift, seasonal naive, naive) produces the headline forecast. The verdict — *did we actually add value?* — is reported up front, in the model's own error units, along with an explicit winner's-curse caveat. `delphi backtest` shows the full leaderboard.
 2. **Honest, calibrated uncertainty.** The prediction band isn't a textbook ±1.96σ assumption. By default it's a **split-conformal interval with the finite-sample correction**, built from the model's own out-of-sample log errors at each horizon — and its coverage claim is *checked*, not asserted: the leaderboard's holdout column builds the band from earlier origins only and scores it on later ones. Calibration happens in **log space** because on a growing price series level-space (USD) errors scale with the price level; bands calibrated in dollars on cheap early years are systematically too narrow later. (Delphi's own holdout check is what catches that mistake — it's how we caught it.) An asymmetric `--intervals empirical` band is available when you want signed-error quantiles that capture bias.
 3. **Grounded by design.** The report is generated from a dict of computed facts. No figure appears that isn't a backtest metric, a data fact, or a model output. The optional LLM narrator only ever rewrites *those same facts* into prose — it is structurally incapable of making a number up.
 
@@ -67,8 +110,10 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .
 
 delphi forecast "where are Denver home prices headed over the next 2 years?" --plot denver.png
+delphi forecast "where is US inflation headed over the next year?"   # live FRED data
 delphi forecast --region "Seattle" --horizon 18 --level 0.9
 delphi forecast "Austin housing next 12 months" --json    # grounded facts as JSON
+delphi forecast "..." --model gbm                         # pin a model (default: auto)
 delphi forecast "..." --intervals empirical               # asymmetric signed-error band
 delphi backtest "Austin housing next 12 months"           # model leaderboard
 ```
@@ -84,12 +129,14 @@ pip install -e '.[llm]'       # LLM narrative:        delphi forecast "..." --ll
 ## How it works
 
 ```
-question ──► data ──► walk-forward backtest ──► fit on all history ──► forecast + band ──► grounded report ──► (optional) LLM narrative
+question ──► data (synthetic / FRED / Zillow / CSV)
+         ──► walk-forward bake-off (5 models) ──► winner fits on all history
+         ──► forecast + conformal band ──► grounded report ──► (optional) LLM narrative
 ```
 
 | Stage | What happens | The quant substance |
 |---|---|---|
-| **Data** (`data.py`) | Load a monthly series. Synthetic housing is an AR(1) log-return process with drift + seasonality — autocorrelated, so a momentum model *can* beat a random walk. | Realistic generative process; pluggable real loaders (Zillow, CSV). |
+| **Data** (`data.py`) | Load a monthly series. Synthetic housing is an AR(1) log-return process with drift + seasonality — autocorrelated, so a momentum model *can* beat a random walk. | Realistic generative process; real loaders for FRED (keyless, stdlib-only, cached), Zillow, and CSV. |
 | **Model** (`models.py`) | Gradient-boosted trees on lagged log-returns, rolled forward recursively. Baselines: random walk, drift, seasonal naive, SARIMAX(1,1,1)×(0,1,1,12). | Returns modeled in stationary log space; recursive multi-step; a classical econometric benchmark in the mix. |
 | **Backtest** (`backtest.py`, `leaderboard.py`) | Expanding-window walk-forward over many origins; no look-ahead. Every model through the identical gauntlet. | RMSE / MAE / MAPE / **MASE**, benchmarked against the naive forecast → skill score; ranked leaderboard. |
 | **Intervals** (`backtest.py`) | Per-horizon bands from walk-forward **log** errors: split-conformal with finite-sample correction (default) or signed empirical quantiles. | Distribution-free, scale-invariant, and *verified* via holdout coverage — not an `±σ` assumption. |
@@ -104,18 +151,18 @@ MASE scales error by the **one-step** in-sample naive error, so on a 12-month-ah
 
 ```
 delphi/
-  data.py         # synthetic + Zillow + CSV loaders, with provenance
+  data.py         # synthetic + FRED + Zillow + CSV loaders, with provenance
   models.py       # naive / drift / seasonal-naive / SARIMAX baselines, GBM momentum model
   backtest.py     # walk-forward, metrics (RMSE/MAE/MAPE/MASE/pinball),
                   #   conformal + empirical bands, holdout coverage check
-  leaderboard.py  # `delphi backtest` — every model through the same eval
-  forecast.py     # end-to-end pipeline
+  leaderboard.py  # `delphi backtest` — every model through the same eval; feeds auto-select
+  forecast.py     # end-to-end pipeline (--model auto: bake-off winner forecasts)
   report.py       # grounded report (the "won't bullshit you" core)
   viz.py          # forecast chart
-  cli.py          # `delphi forecast ...`, `delphi backtest ...`
+  cli.py          # `delphi forecast ...`, `delphi backtest ...`, FRED question routing
   agent/llm.py    # optional grounded LLM narrative (Anthropic)
 app/dashboard.py  # Streamlit UI
-tests/            # incl. beats-random-walk and holdout-coverage assertions
+tests/            # incl. beats-random-walk, holdout-coverage, auto-select, FRED tests
 ```
 
 ## Tests
@@ -124,16 +171,17 @@ tests/            # incl. beats-random-walk and holdout-coverage assertions
 pip install -e '.[dev]' && pytest -q
 ```
 
-The suite includes the project's whole premise as assertions: the momentum model beats a random walk on the autocorrelated series, the leaderboard ranks it above naive, the conformal band is log-symmetric and conservative, and — the honest one — **holdout coverage of the 80% band lands at or above target** when calibrated on earlier origins and scored on later ones.
+The suite includes the project's whole premise as assertions: the momentum model beats a random walk on the autocorrelated series, the leaderboard ranks it above naive, auto-select picks the leaderboard winner, the conformal band is log-symmetric and conservative, the FRED loader parses real CSVs (with a live test that skips offline), and — the honest one — **holdout coverage of the 80% band lands at or above target** when calibrated on earlier origins and scored on later ones.
 
 ## Roadmap
 
 - [x] **SARIMAX** baseline for a classical econometric benchmark.
 - [x] **Conformal** intervals (finite-sample corrected, log-space) + out-of-sample coverage check.
 - [x] **Leaderboard** eval harness (`delphi backtest`).
+- [x] **Auto-select**: the leaderboard winner drives the headline forecast (with a winner's-curse caveat).
+- [x] **Macro pack** — live FRED series (CPI, unemployment, fed funds) with plain-English routing.
 - [ ] **Quantile regression** (direct multi-horizon pinball-loss models) as a third interval method.
-- [ ] **Auto-select**: let the leaderboard winner drive the headline forecast.
-- [ ] **Macro pack** — nowcast inflation / GDP from FRED (a second domain that reuses the same engine).
+- [ ] **Nested selection** — pick the winner on early origins, report skill on later ones (kills the winner's curse properly).
 - [ ] **Markets pack** — factor/return forecasting with the same honesty contract.
 - [ ] Richer agent: parse the question into a full task spec (data source + model + horizon) before running.
 

@@ -148,19 +148,81 @@ def fetch_zillow(region_query: str, cache: bool = True) -> Series:
                   units="USD", source="Zillow ZHVI")
 
 
+FRED_CATALOG = {
+    "CPIAUCSL": ("US Consumer Price Index (CPIAUCSL)", "index 1982-84=100"),
+    "UNRATE": ("US unemployment rate (UNRATE)", "%"),
+    "FEDFUNDS": ("Effective federal funds rate (FEDFUNDS)", "%"),
+}
+
+
+def fetch_fred(series_id: str, cache: bool = True, timeout: int = 30) -> Series:
+    """Download a monthly series from FRED's keyless CSV endpoint (cached).
+
+    Stdlib-only (urllib), no API key. Network-dependent, so it is never on the
+    default demo path. Values arrive as monthly observations dated the first
+    of the month; "." markers (missing) are dropped, small gaps interpolated.
+    """
+    import urllib.request
+
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = CACHE_DIR / f"fred_{series_id}.csv"
+    if not (cache and path.exists()):
+        url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
+        req = urllib.request.Request(url, headers={"User-Agent": "delphi-forecast/0.1"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = resp.read()
+        if b"," not in payload.split(b"\n", 1)[0]:
+            raise ValueError(f"unexpected FRED response for {series_id!r}")
+        path.write_bytes(payload)
+
+    df = pd.read_csv(path)
+    date_col, val_col = df.columns[0], df.columns[1]
+    s = (
+        pd.Series(pd.to_numeric(df[val_col], errors="coerce").to_numpy(),
+                  index=pd.to_datetime(df[date_col]))
+        .dropna()
+        .sort_index()
+        .asfreq("MS")
+    )
+    if s.isna().mean() > 0.34:
+        raise ValueError(
+            f"{series_id} does not look monthly; Delphi currently supports "
+            "monthly FRED series (e.g. CPIAUCSL, UNRATE, FEDFUNDS)"
+        )
+    s = s.interpolate()
+    name, units = FRED_CATALOG.get(series_id, (f"FRED {series_id}", ""))
+    return Series(values=s, name=name, units=units, source=f"FRED ({series_id})")
+
+
 def load_series(
     source: str = "synthetic",
     region: str = "Sample City",
     n_months: int = 180,
     csv_path: str | None = None,
+    series_id: str | None = None,
 ) -> Series:
-    """Dispatch to a data source. ``synthetic`` is the zero-config default."""
+    """Dispatch to a data source. ``synthetic`` is the zero-config default.
+
+    ``n_months`` is the modeling window for every source — long histories
+    (FRED CPI goes back to 1947) are truncated to the most recent window so
+    runtime stays predictable and the model fits the modern regime.
+    """
     if source == "synthetic":
-        return generate_synthetic_housing(region=region, n_months=n_months)
-    if source == "zillow":
-        return fetch_zillow(region)
-    if source == "csv":
+        s = generate_synthetic_housing(region=region, n_months=n_months)
+    elif source == "zillow":
+        s = fetch_zillow(region)
+    elif source == "csv":
         if not csv_path:
             raise ValueError("--source csv requires --csv PATH")
-        return load_csv(csv_path)
-    raise ValueError(f"unknown source: {source!r}")
+        s = load_csv(csv_path)
+    elif source == "fred":
+        if not series_id:
+            raise ValueError("--source fred requires --series ID (e.g. CPIAUCSL)")
+        s = fetch_fred(series_id)
+    else:
+        raise ValueError(f"unknown source: {source!r}")
+
+    if n_months and len(s.values) > n_months:
+        s = Series(values=s.values.tail(n_months).copy(), name=s.name,
+                   units=s.units, source=s.source, freq=s.freq)
+    return s
