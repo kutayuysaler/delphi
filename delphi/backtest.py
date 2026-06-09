@@ -62,8 +62,34 @@ class BacktestResult:
     n_origins: int
     errors: np.ndarray          # [n_origins, horizon] of (actual - forecast) at the level
     log_errors: np.ndarray      # [n_origins, horizon] of log(actual) - log(forecast)
+    actuals: np.ndarray         # [n_origins, horizon] of realized values
+    naive_errors: np.ndarray    # [n_origins, horizon] of (actual - naive forecast)
+    scale_mae: float            # in-sample one-step naive MAE (the MASE denominator)
     metrics: dict               # aggregate metrics for the model
     naive_metrics: dict         # aggregate metrics for the random-walk baseline
+
+
+def metrics_on(bt: BacktestResult, origins: slice = slice(None), which: str = "model") -> dict:
+    """Aggregate metrics over a subset of backtest origins.
+
+    The subset version powers nested selection: pick the winning model on the
+    *earlier* origins, then report its skill on the *later* origins it was not
+    selected on — so the reported skill carries no winner's-curse optimism.
+    """
+    a = bt.actuals[origins].ravel()
+    e = (bt.errors if which == "model" else bt.naive_errors)[origins].ravel()
+    f = a - e
+    n_e = bt.naive_errors[origins].ravel()
+    model_mae = mae(a, f)
+    naive_mae = float(np.mean(np.abs(n_e)))
+    return {
+        "rmse": rmse(a, f),
+        "mae": model_mae,
+        "mape": mape(a, f),
+        "mase": float(model_mae / bt.scale_mae) if bt.scale_mae > 0 else float("nan"),
+        "skill_vs_naive": ((naive_mae - model_mae) / naive_mae * 100
+                           if naive_mae else float("nan")),
+    }
 
 
 def walk_forward(
@@ -83,7 +109,7 @@ def walk_forward(
     scale = y.to_numpy(dtype=float)
     origins = range(min_train, len(y) - horizon + 1, step)
 
-    errs, log_errs, actual_all, model_all, naive_all = [], [], [], [], []
+    errs, log_errs, actual_all, naive_all = [], [], [], []
     for o in origins:
         train = y.iloc[:o]
         actual = y.iloc[o:o + horizon].to_numpy(dtype=float)
@@ -92,7 +118,6 @@ def walk_forward(
         errs.append(actual - pred)
         log_errs.append(np.log(actual) - np.log(pred))
         actual_all.append(actual)
-        model_all.append(pred)
         naive_all.append(naive)
 
     if not errs:
@@ -100,23 +125,17 @@ def walk_forward(
 
     errors = np.asarray(errs)
     log_errors = np.asarray(log_errs)
-    a = np.concatenate(actual_all)
-    m = np.concatenate(model_all)
-    n = np.concatenate(naive_all)
+    actuals = np.asarray(actual_all)
+    naive_errors = actuals - np.asarray(naive_all)
+    scale_mae = float(np.mean(np.abs(np.diff(scale))))
 
-    model_mae, naive_mae = mae(a, m), mae(a, n)
-    metrics = {
-        "rmse": rmse(a, m), "mae": model_mae, "mape": mape(a, m),
-        "mase": mase(a, m, scale),
-        "skill_vs_naive": (naive_mae - model_mae) / naive_mae * 100 if naive_mae else float("nan"),
-    }
-    naive_metrics = {
-        "rmse": rmse(a, n), "mae": naive_mae, "mape": mape(a, n),
-        "mase": mase(a, n, scale),
-    }
-    return BacktestResult(horizon=horizon, n_origins=len(errs),
-                          errors=errors, log_errors=log_errors,
-                          metrics=metrics, naive_metrics=naive_metrics)
+    bt = BacktestResult(horizon=horizon, n_origins=len(errs),
+                        errors=errors, log_errors=log_errors,
+                        actuals=actuals, naive_errors=naive_errors,
+                        scale_mae=scale_mae, metrics={}, naive_metrics={})
+    bt.metrics = metrics_on(bt)
+    bt.naive_metrics = metrics_on(bt, which="naive")
+    return bt
 
 
 def intervals_from_backtest(bt: BacktestResult, level: float = 0.80) -> tuple[np.ndarray, np.ndarray]:

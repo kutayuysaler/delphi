@@ -6,15 +6,23 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+import math
+
 from .backtest import (
     BacktestResult,
     conformal_factors,
     intervals_from_backtest,
+    metrics_on,
     walk_forward,
 )
 from .data import Series, load_series
 from .leaderboard import evaluate_models
 from .models import MODEL_REGISTRY
+
+# Nested selection: the winner is chosen on the first SELECTION_FRAC of
+# backtest origins; its reported skill comes from the remaining ones.
+SELECTION_FRAC = 0.6
+MIN_VALIDATION_ORIGINS = 2
 
 
 @dataclass
@@ -29,7 +37,10 @@ class Forecast:
     backtest: BacktestResult
     model_name: str
     interval_method: str = "conformal"
-    selected_from: int | None = None  # set when the model won an auto bake-off
+    selected_from: int | None = None              # set when the model won an auto bake-off
+    selection_split: tuple[int, int] | None = None  # (selection, validation) origin counts
+    validation_metrics: dict | None = None          # winner's metrics on validation origins
+    validation_naive_metrics: dict | None = None
 
 
 def run_forecast(
@@ -49,9 +60,14 @@ def run_forecast(
 
     ``model="auto"`` (default) backtests every registered model and lets the
     walk-forward MAE winner produce the headline forecast — the leaderboard
-    isn't just a report, it picks the forecaster. Pass a registry key
-    (``"gbm"``, ``"sarimax"``, ...) to pin one. Intervals always come from the
-    chosen model's *own* walk-forward errors.
+    isn't just a report, it picks the forecaster. Selection is **nested**
+    whenever there are enough origins: the winner is chosen on the earlier
+    origins only, and the metrics surfaced in the report come from the later
+    validation origins it was not selected on, so the reported skill carries
+    no winner's-curse optimism. Pass a registry key (``"gbm"``, ``"sarimax"``,
+    ...) to pin one. Intervals always come from the chosen model's *own*
+    walk-forward errors (all origins — calibration needs the sample size, and
+    interval width is not what selection optimized).
 
     ``intervals`` selects the band construction, both derived from the same
     walk-forward log errors: ``"conformal"`` (default — split-conformal with
@@ -63,10 +79,26 @@ def run_forecast(
     y = series.values
 
     selected_from = None
+    selection_split = None
+    validation_metrics = None
+    validation_naive_metrics = None
     if model == "auto":
         results = evaluate_models(series, horizon=horizon, min_train=min_train, step=step)
-        factory, bt = min(results, key=lambda fb: fb[1].metrics["mae"])
         selected_from = len(results)
+        n = results[0][1].n_origins
+        k = max(2, int(n * SELECTION_FRAC))
+
+        def _mae(bt_: BacktestResult, sl: slice) -> float:
+            v = metrics_on(bt_, sl)["mae"]
+            return v if math.isfinite(v) else float("inf")  # diverged models never win
+
+        if n - k >= MIN_VALIDATION_ORIGINS:
+            factory, bt = min(results, key=lambda fb: _mae(fb[1], slice(0, k)))
+            selection_split = (k, n - k)
+            validation_metrics = metrics_on(bt, slice(k, None))
+            validation_naive_metrics = metrics_on(bt, slice(k, None), which="naive")
+        else:  # too few origins to split — select on everything, flag the optimism
+            factory, bt = min(results, key=lambda fb: _mae(fb[1], slice(None)))
     else:
         try:
             factory = MODEL_REGISTRY[model]
@@ -94,4 +126,7 @@ def run_forecast(
         point=point, lower=point * lo, upper=point * hi,
         index=future, level=level, backtest=bt, model_name=factory.name,
         interval_method=intervals, selected_from=selected_from,
+        selection_split=selection_split,
+        validation_metrics=validation_metrics,
+        validation_naive_metrics=validation_naive_metrics,
     )

@@ -25,11 +25,18 @@ def _yoy_at_horizon(fc: Forecast) -> float | None:
 
 
 def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
-    """Collect every number the report is allowed to state, computed from data."""
+    """Collect every number the report is allowed to state, computed from data.
+
+    Under nested auto-selection the headline metrics come from the winner's
+    *validation* origins (the ones it was not selected on) — see
+    ``metrics_scope`` and ``selection_split``.
+    """
     y = fc.series.values
     last = float(y.iloc[-1])
     end = float(fc.point[-1])
     bt = fc.backtest
+    metrics = fc.validation_metrics or bt.metrics
+    naive_metrics = fc.validation_naive_metrics or bt.naive_metrics
     return {
         "question": question,
         "series_name": fc.series.name,
@@ -52,15 +59,17 @@ def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
             f"auto (best walk-forward MAE of {fc.selected_from} candidates)"
             if fc.selected_from else "fixed"
         ),
+        "metrics_scope": "validation" if fc.validation_metrics else "full",
+        "selection_split": list(fc.selection_split) if fc.selection_split else None,
         "interval_method": fc.interval_method,
         "backtest_origins": bt.n_origins,
-        "mae": bt.metrics["mae"],
-        "rmse": bt.metrics["rmse"],
-        "mape": bt.metrics["mape"],
-        "mase": bt.metrics["mase"],
-        "naive_mape": bt.naive_metrics["mape"],
-        "naive_mase": bt.naive_metrics["mase"],
-        "skill_vs_naive": bt.metrics["skill_vs_naive"],
+        "mae": metrics["mae"],
+        "rmse": metrics["rmse"],
+        "mape": metrics["mape"],
+        "mase": metrics["mase"],
+        "naive_mape": naive_metrics["mape"],
+        "naive_mase": naive_metrics["mase"],
+        "skill_vs_naive": metrics["skill_vs_naive"],
     }
 
 
@@ -93,12 +102,22 @@ def render_text(f: dict) -> str:
         f"  verdict       : model {verdict} the random-walk forecast by {f['skill_vs_naive']:.1f}% MAE",
     ]
     if f.get("model_selection", "").startswith("auto"):
-        lines.append(
-            f"  selection     : {f['model_selection']}"
-        )
-        lines.append(
-            "                  (selected on this same backtest — treat skill as slightly optimistic)"
-        )
+        if f.get("metrics_scope") == "validation":
+            k, v = f["selection_split"]
+            lines.append(
+                f"  selection     : auto — won the {k} earlier selection origins"
+            )
+            lines.append(
+                f"  scoring       : metrics above are from the {v} later validation origins"
+            )
+            lines.append(
+                "                  (nested selection — no winner's curse in the reported skill)"
+            )
+        else:
+            lines.append(f"  selection     : {f['model_selection']}")
+            lines.append(
+                "                  (selected on this same backtest — treat skill as slightly optimistic)"
+            )
     lines += [
         "",
     ]
@@ -132,4 +151,7 @@ def render_markdown(f: dict) -> str:
         f"- MAPE: **{f['mape']:.2f}%** (random walk: {f['naive_mape']:.2f}%)",
         f"- MASE: **{f['mase']:.2f}** (random walk: {f['naive_mase']:.2f}; lower is better)",
         f"- Verdict: model {verdict} the random-walk forecast by **{f['skill_vs_naive']:.1f}%** MAE",
-    ])
+    ] + ([
+        f"- Selection: nested — winner picked on {f['selection_split'][0]} early origins, "
+        f"scored on the {f['selection_split'][1]} later ones (no winner's curse)",
+    ] if f.get("metrics_scope") == "validation" else []))

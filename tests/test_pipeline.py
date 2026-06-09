@@ -80,18 +80,41 @@ def test_leaderboard_ranks_gbm_above_naive():
     assert rows[0]["mae"] <= rows[-1]["mae"]  # sorted best-first
 
 
-def test_auto_select_uses_leaderboard_winner():
+def test_auto_select_uses_nested_selection_winner():
+    from delphi.backtest import metrics_on
     from delphi.data import load_series
-    from delphi.leaderboard import run_leaderboard
+    from delphi.forecast import SELECTION_FRAC
+    from delphi.leaderboard import evaluate_models
 
     fc = run_forecast(source="synthetic", region="Testville", horizon=12,
                       n_months=120, min_train=60, step=12, model="auto")
+    # reconstruct the expected winner: best MAE on the selection origins only
     series = load_series("synthetic", "Testville", 120)
-    rows = run_leaderboard(series, horizon=12, min_train=60, step=12)
-    assert fc.model_name == rows[0]["model"]
-    assert fc.selected_from == len(rows)
+    results = evaluate_models(series, horizon=12, min_train=60, step=12)
+    n = results[0][1].n_origins
+    k = max(2, int(n * SELECTION_FRAC))
+    expected = min(results, key=lambda fb: metrics_on(fb[1], slice(0, k))["mae"])[0].name
+
+    assert fc.model_name == expected
+    assert fc.selected_from == len(results)
+    assert fc.selection_split == (k, n - k)
     facts = grounded_facts(fc)
+    assert facts["metrics_scope"] == "validation"
     assert facts["model_selection"].startswith("auto")
+    # reported metrics must be the validation-slice ones, not the full backtest
+    assert facts["mae"] != fc.backtest.metrics["mae"]
+
+
+def test_metrics_on_full_slice_matches_aggregate():
+    from delphi.backtest import metrics_on, walk_forward
+    from delphi.data import load_series
+    from delphi.models import GBMForecaster
+
+    bt = walk_forward(load_series("synthetic", "Testville", 120), GBMForecaster,
+                      horizon=12, min_train=60, step=12)
+    full = metrics_on(bt)
+    for key in ("mae", "rmse", "mape", "mase", "skill_vs_naive"):
+        assert full[key] == bt.metrics[key]
 
 
 def test_fred_parses_cached_csv(tmp_path, monkeypatch):

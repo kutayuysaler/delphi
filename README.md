@@ -20,17 +20,18 @@ FORECAST  (12 months -> 2027-06-01)
   implied YoY   : +11.3% at horizon end
 
 BACKTEST  (walk-forward, 21 origins, model: SARIMAX(1,1,1)x(0,1,1,12))
-  MAPE          : 1.72%   (random walk: 5.40%)
-  MASE          : 2.24    (random walk: 6.85; lower is better)
-  verdict       : model beats the random-walk forecast by 67.3% MAE
-  selection     : auto (best walk-forward MAE of 5 candidates)
-                  (selected on this same backtest — treat skill as slightly optimistic)
+  MAPE          : 2.10%   (random walk: 6.06%)
+  MASE          : 3.44    (random walk: 9.81; lower is better)
+  verdict       : model beats the random-walk forecast by 65.0% MAE
+  selection     : auto — won the 12 earlier selection origins
+  scoring       : metrics above are from the 9 later validation origins
+                  (nested selection — no winner's curse in the reported skill)
 
 The 80% band is a split-conformal interval (finite-sample corrected)
 built from this model's absolute walk-forward errors at each horizon.
 ```
 
-Notice the model line: Delphi defaults to `--model auto`, which backtests five candidate forecasters and lets the walk-forward winner produce the headline forecast — here the classical SARIMAX earned the spot over the ML model. (And it says so out loud: selecting the winner on the same backtest you report is mildly optimistic — winner's curse — so the report flags it.)
+Notice the selection lines: Delphi defaults to `--model auto`, which backtests five candidate forecasters and lets the winner produce the headline forecast — here the classical SARIMAX earned the spot over the ML model. Selection is **nested**: the winner is picked on the *earlier* backtest origins, and the skill you're shown comes from *later* origins it was never selected on. (On this series that honesty costs ~2 points of reported skill — 65.0% instead of 67.3% — which is exactly the winner's-curse optimism a naive setup would have quietly pocketed.)
 
 And every model has to survive the same gauntlet — `delphi backtest` ranks them all through an identical walk-forward eval, including an *out-of-sample* check that the intervals keep their promised coverage:
 
@@ -72,11 +73,12 @@ FORECAST  (12 months -> 2027-04-01)
   implied YoY   : +2.7% at horizon end
 
 BACKTEST  (walk-forward, 21 origins, model: drift (random walk + drift))
-  MAPE          : 0.81%   (random walk: 1.64%)
-  MASE          : 3.13    (random walk: 6.45; lower is better)
-  verdict       : model beats the random-walk forecast by 51.4% MAE
-  selection     : auto (best walk-forward MAE of 5 candidates)
-                  (selected on this same backtest — treat skill as slightly optimistic)
+  MAPE          : 1.13%   (random walk: 2.29%)
+  MASE          : 4.59    (random walk: 9.58; lower is better)
+  verdict       : model beats the random-walk forecast by 52.0% MAE
+  selection     : auto — won the 12 earlier selection origins
+  scoring       : metrics above are from the 9 later validation origins
+                  (nested selection — no winner's curse in the reported skill)
 ```
 
 ![CPI forecast](docs/fred_cpi.png)
@@ -98,7 +100,7 @@ delphi backtest --series FEDFUNDS --horizon 6
 
 There are a hundred "predict the price" repos. Delphi is built around three commitments that make a forecast trustworthy:
 
-1. **It always backtests before it answers — and the backtest picks the forecaster.** Every forecast is preceded by a walk-forward replay of history, benchmarked against a random walk, and by default (`--model auto`) the walk-forward winner among five candidates (GBM, SARIMAX, drift, seasonal naive, naive) produces the headline forecast. The verdict — *did we actually add value?* — is reported up front, in the model's own error units, along with an explicit winner's-curse caveat. `delphi backtest` shows the full leaderboard.
+1. **It always backtests before it answers — and the backtest picks the forecaster, honestly.** Every forecast is preceded by a walk-forward replay of history, benchmarked against a random walk, and by default (`--model auto`) the winner among five candidates (GBM, SARIMAX, drift, seasonal naive, naive) produces the headline forecast. Selection is **nested**: the winner is chosen on earlier origins and its reported skill comes from later origins it was never selected on — so the skill number carries no winner's-curse optimism. `delphi backtest` shows the full leaderboard.
 2. **Honest, calibrated uncertainty.** The prediction band isn't a textbook ±1.96σ assumption. By default it's a **split-conformal interval with the finite-sample correction**, built from the model's own out-of-sample log errors at each horizon — and its coverage claim is *checked*, not asserted: the leaderboard's holdout column builds the band from earlier origins only and scores it on later ones. Calibration happens in **log space** because on a growing price series level-space (USD) errors scale with the price level; bands calibrated in dollars on cheap early years are systematically too narrow later. (Delphi's own holdout check is what catches that mistake — it's how we caught it.) An asymmetric `--intervals empirical` band is available when you want signed-error quantiles that capture bias.
 3. **Grounded by design.** The report is generated from a dict of computed facts. No figure appears that isn't a backtest metric, a data fact, or a model output. The optional LLM narrator only ever rewrites *those same facts* into prose — it is structurally incapable of making a number up.
 
@@ -171,17 +173,17 @@ tests/            # incl. beats-random-walk, holdout-coverage, auto-select, FRED
 pip install -e '.[dev]' && pytest -q
 ```
 
-The suite includes the project's whole premise as assertions: the momentum model beats a random walk on the autocorrelated series, the leaderboard ranks it above naive, auto-select picks the leaderboard winner, the conformal band is log-symmetric and conservative, the FRED loader parses real CSVs (with a live test that skips offline), and — the honest one — **holdout coverage of the 80% band lands at or above target** when calibrated on earlier origins and scored on later ones.
+The suite includes the project's whole premise as assertions: the momentum model beats a random walk on the autocorrelated series, the leaderboard ranks it above naive, auto-select picks the nested-selection winner and reports validation-origin metrics, the conformal band is log-symmetric and conservative, the FRED loader parses real CSVs (with a live test that skips offline), and — the honest one — **holdout coverage of the 80% band lands at or above target** when calibrated on earlier origins and scored on later ones.
 
 ## Roadmap
 
 - [x] **SARIMAX** baseline for a classical econometric benchmark.
 - [x] **Conformal** intervals (finite-sample corrected, log-space) + out-of-sample coverage check.
 - [x] **Leaderboard** eval harness (`delphi backtest`).
-- [x] **Auto-select**: the leaderboard winner drives the headline forecast (with a winner's-curse caveat).
+- [x] **Auto-select**: the leaderboard winner drives the headline forecast.
 - [x] **Macro pack** — live FRED series (CPI, unemployment, fed funds) with plain-English routing.
+- [x] **Nested selection** — the winner is picked on early origins and scored on later ones, so reported skill has no winner's-curse optimism.
 - [ ] **Quantile regression** (direct multi-horizon pinball-loss models) as a third interval method.
-- [ ] **Nested selection** — pick the winner on early origins, report skill on later ones (kills the winner's curse properly).
 - [ ] **Markets pack** — factor/return forecasting with the same honesty contract.
 - [ ] Richer agent: parse the question into a full task spec (data source + model + horizon) before running.
 
