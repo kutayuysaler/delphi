@@ -30,31 +30,62 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-SERIES_PRESETS = {
-    "🏙️ US metro housing — live Zillow (~900 metros)": ("zillow", None),
-    "📈 US inflation — CPI (live FRED)": ("fred", "CPIAUCSL"),
-    "💼 US unemployment rate (live FRED)": ("fred", "UNRATE"),
-    "🏦 Fed funds rate (live FRED)": ("fred", "FEDFUNDS"),
-    "📂 Your own data — upload a CSV": ("csv", None),
-    "🧪 Demo housing — synthetic, works offline": ("synthetic", None),
+WORLD_INFLATION = {
+    "Euro area": "CP0000EZ19M086NEST",
+    "Germany": "CP0000DEM086NEST",
+    "France": "CP0000FRM086NEST",
+    "Italy": "CP0000ITM086NEST",
+    "Spain": "CP0000ESM086NEST",
+    "Netherlands": "CP0000NLM086NEST",
+    "Türkiye": "CP0000TRM086NEST",
 }
+MARKETS = {
+    "S&P 500": "SP500",
+    "US Dollar per Euro": "EXUSEU",
+    "Japanese Yen per US Dollar": "EXJPUS",
+    "US Dollar per British Pound": "EXUSUK",
+    "US 10-year Treasury yield": "GS10",
+}
+US_MACRO = {
+    "Inflation (CPI)": "CPIAUCSL",
+    "Unemployment rate": "UNRATE",
+    "Fed funds rate": "FEDFUNDS",
+}
+CATEGORIES = [
+    "🏙️ US metro housing — Zillow",
+    "🌍 World inflation — FRED",
+    "💹 Markets — S&P 500, FX, rates",
+    "🇺🇸 US macro — FRED",
+    "🧪 Demo housing — offline",
+    "📂 Your own CSV",
+]
 
 with st.sidebar:
     st.title("🔮 Delphi")
     st.caption("The forecasting agent that refuses to predict without backtesting.")
-    preset = st.selectbox("Data", list(SERIES_PRESETS))
-    source, series_id = SERIES_PRESETS[preset]
+    category = st.selectbox(
+        "Data", CATEGORIES,
+        help="Everything except the demo is real, fetched live from trusted, "
+             "keyless sources (Zillow ZHVI, FRED) and cached.",
+    )
 
-    region = "New York"
-    if source == "zillow":
+    source, series_id, region, csv_bytes = "fred", None, "New York", None
+    if category.startswith("🏙️"):
+        source = "zillow"
         region = st.text_input("US metro", "New York",
                                help="Matches Zillow metro names — try 'Austin, TX', "
-                                    "'Miami', 'Chicago'. US metros only.")
-    elif source == "synthetic":
+                                    "'Miami', 'Chicago'. ~900 US metros.")
+    elif category.startswith("🌍"):
+        series_id = WORLD_INFLATION[st.selectbox("Economy", list(WORLD_INFLATION))]
+    elif category.startswith("💹"):
+        series_id = MARKETS[st.selectbox("Instrument", list(MARKETS))]
+    elif category.startswith("🇺🇸"):
+        series_id = US_MACRO[st.selectbox("Series", list(US_MACRO))]
+    elif category.startswith("🧪"):
+        source = "synthetic"
         region = st.text_input("City (any name — it seeds the demo)", "Atlantis")
-
-    csv_bytes = None
-    if source == "csv":
+    else:
+        source = "csv"
         up = st.file_uploader("CSV with two columns: date, value (monthly)",
                               type=["csv"])
         if up is not None:
@@ -212,14 +243,16 @@ with tab_how:
         | Preset | What it is |
         |---|---|
         | US metro housing | **Real** — Zillow's public ZHVI index, ~900 US metros, monthly since 2000, keyless |
-        | US inflation / unemployment / fed funds | **Real** — live FRED series, keyless |
-        | Your CSV | **Real (yours)** — any monthly `date,value` series: a non-US city you have data for, revenue, traffic… |
+        | World inflation | **Real** — Eurostat HICP for the Euro area, Germany, France, Italy, Spain, Netherlands, Türkiye, via FRED |
+        | Markets | **Real** — S&P 500, dollar/euro/yen/pound FX, 10-year Treasury yield, via FRED (daily averaged to monthly) |
+        | US macro | **Real** — CPI, unemployment, fed funds, via FRED |
+        | Your CSV | **Real (yours)** — any monthly `date,value` series |
         | Demo housing | **Synthetic** — a realistic generator seeded by the city name, so the app works offline |
 
-        Why not every world city? There is no free, keyless, *monthly, city-level*
-        housing index for the whole world. Rather than fake one, Delphi ships real
-        US coverage + bring-your-own-CSV — and is upfront that the demo generator
-        is a demo.
+        Every FRED series in the picker was verified live before shipping. Why not
+        every world *city*? No free, keyless, monthly city-level housing index
+        exists for the whole world — so Delphi ships real US metros, real world
+        economies, real markets, and labels the demo generator as a demo.
 
         #### The fine print
         - Bands are calibrated in **log space**, so they scale correctly with a

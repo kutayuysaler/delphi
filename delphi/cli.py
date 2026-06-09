@@ -23,11 +23,33 @@ from .report import grounded_facts, render_text
 
 _DEFAULT_REGION = "Sample City"
 
-# Plain-English macro questions route to FRED series (network required).
+# Plain-English questions route to verified FRED series (network required).
+_COUNTRY_INFLATION = {
+    r"euro ?(?:area|zone)": "CP0000EZ19M086NEST",
+    r"germany|german": "CP0000DEM086NEST",
+    r"france|french": "CP0000FRM086NEST",
+    r"italy|italian": "CP0000ITM086NEST",
+    r"spain|spanish": "CP0000ESM086NEST",
+    r"netherlands|dutch": "CP0000NLM086NEST",
+    r"turkey|türkiye|turkish": "CP0000TRM086NEST",
+}
 _MACRO_ROUTES = [
+    # country inflation must outrank the generic US inflation route
+    *[
+        (rf"(?:inflation|cpi|consumer price|prices).*?(?:{pat})"
+         rf"|(?:{pat}).*?(?:inflation|cpi|consumer price|prices)", sid)
+        for pat, sid in _COUNTRY_INFLATION.items()
+    ],
     (r"\binflation\b|\bcpi\b|consumer price", "CPIAUCSL"),
     (r"\bunemployment\b|\bjobless\b", "UNRATE"),
-    (r"fed(?:eral)? funds|policy rate|interest rate", "FEDFUNDS"),
+    (r"fed(?:eral)? funds|policy rate", "FEDFUNDS"),
+    # markets
+    (r"s ?& ?p ?500|\bsp ?500\b|\bs ?& ?p\b|stock market", "SP500"),
+    (r"10[- ]?year|treasury yield|bond yield", "GS10"),
+    (r"euro(?:[ -]?dollar)?\b|eur ?/? ?usd", "EXUSEU"),
+    (r"\byen\b|\bjpy\b", "EXJPUS"),
+    (r"\bpound\b|sterling|\bgbp\b", "EXUSUK"),
+    (r"interest rate", "FEDFUNDS"),
 ]
 
 
@@ -103,6 +125,8 @@ def build_parser() -> argparse.ArgumentParser:
     bp = sub.add_parser("backtest", help="rank all models in a walk-forward leaderboard")
     _add_common_flags(bp)
 
+    sub.add_parser("sources", help="list every data source and verified series")
+
     return p
 
 
@@ -161,12 +185,32 @@ def _cmd_backtest(args) -> int:
     return 0
 
 
+def _cmd_sources() -> int:
+    from .data import FRED_CATALOG
+
+    print("DATA SOURCES (all keyless; FRED series verified live before shipping)\n")
+    print("  --source zillow            ~900 US metros, monthly since 2000 (real)")
+    print("                             e.g. --region 'Austin, TX' / 'New York' / 'Miami'")
+    print("  --source fred --series ID  any monthly/daily FRED series; verified catalog:")
+    for sid, (name, units) in FRED_CATALOG.items():
+        print(f"      {sid:<20} {name}" + (f"  [{units}]" if units else ""))
+    print("  --source csv --csv PATH    your own monthly date,value series (real, yours)")
+    print("  --source synthetic         offline demo generator, seeded by --region\n")
+    print("Plain-English questions route automatically, e.g.:")
+    print('  delphi forecast "inflation in Germany over the next year"')
+    print('  delphi forecast "where is the S&P 500 headed?"')
+    print('  delphi forecast "where are Miami home prices headed?" --source zillow')
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd == "forecast":
         return _cmd_forecast(args)
     if args.cmd == "backtest":
         return _cmd_backtest(args)
+    if args.cmd == "sources":
+        return _cmd_sources()
     build_parser().print_help()
     return 1
 

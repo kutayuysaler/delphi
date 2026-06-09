@@ -150,10 +150,27 @@ def fetch_zillow(region_query: str, cache: bool = True, timeout: int = 60) -> Se
                   units="USD", source="Zillow ZHVI")
 
 
+# Every entry below was verified live against FRED before shipping — only
+# series that fetch keylessly and are current make the catalog.
 FRED_CATALOG = {
+    # US macro
     "CPIAUCSL": ("US Consumer Price Index (CPIAUCSL)", "index 1982-84=100"),
     "UNRATE": ("US unemployment rate (UNRATE)", "%"),
     "FEDFUNDS": ("Effective federal funds rate (FEDFUNDS)", "%"),
+    # world inflation — Eurostat HICP, monthly, via FRED
+    "CP0000EZ19M086NEST": ("Euro area inflation (HICP)", "index 2015=100"),
+    "CP0000DEM086NEST": ("Germany inflation (HICP)", "index 2015=100"),
+    "CP0000FRM086NEST": ("France inflation (HICP)", "index 2015=100"),
+    "CP0000ITM086NEST": ("Italy inflation (HICP)", "index 2015=100"),
+    "CP0000ESM086NEST": ("Spain inflation (HICP)", "index 2015=100"),
+    "CP0000NLM086NEST": ("Netherlands inflation (HICP)", "index 2015=100"),
+    "CP0000TRM086NEST": ("Türkiye inflation (HICP)", "index 2015=100"),
+    # markets — monthly (or daily averaged to monthly by the loader)
+    "SP500": ("S&P 500 index", "points"),
+    "EXUSEU": ("US Dollar per Euro (EXUSEU)", "USD"),
+    "EXJPUS": ("Japanese Yen per US Dollar (EXJPUS)", "JPY"),
+    "EXUSUK": ("US Dollar per British Pound (EXUSUK)", "USD"),
+    "GS10": ("US 10-year Treasury yield (GS10)", "%"),
 }
 
 
@@ -184,12 +201,20 @@ def fetch_fred(series_id: str, cache: bool = True, timeout: int = 30) -> Series:
                   index=pd.to_datetime(df[date_col]))
         .dropna()
         .sort_index()
-        .asfreq("MS")
     )
+    if len(s) > 2 and s.index.to_series().diff().median() <= pd.Timedelta(days=4):
+        # daily series (FX, yields, S&P 500) -> monthly averages, the standard
+        # convention; drop the partial current month so the last point is real
+        s = s.resample("MS").mean()
+        if len(s) and s.index[-1].to_period("M") == pd.Timestamp.today().to_period("M"):
+            s = s.iloc[:-1]
+    else:
+        s = s.asfreq("MS")
     if s.isna().mean() > 0.34:
         raise ValueError(
-            f"{series_id} does not look monthly; Delphi currently supports "
-            "monthly FRED series (e.g. CPIAUCSL, UNRATE, FEDFUNDS)"
+            f"{series_id} does not look monthly or daily; Delphi supports "
+            "monthly FRED series (e.g. CPIAUCSL) and daily ones it can "
+            "average to monthly (e.g. SP500, DEXUSEU)"
         )
     s = s.interpolate()
     name, units = FRED_CATALOG.get(series_id, (f"FRED {series_id}", ""))

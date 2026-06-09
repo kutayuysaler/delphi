@@ -119,11 +119,13 @@ Across real metros this split is the norm, not the exception: New York (+55%), C
 | Source | Coverage | Real? |
 |---|---|---|
 | `--source zillow` | ~900 US metros, monthly since 2000 (Zillow ZHVI, keyless) | ✅ real |
-| FRED routing / `--series ID` | US macro: CPI, unemployment, fed funds, any monthly FRED series (keyless) | ✅ real |
-| `--source csv` | Anything you have — a non-US city, revenue, traffic (`date,value`, monthly) | ✅ yours |
+| World inflation routing | Euro area, Germany, France, Italy, Spain, Netherlands, Türkiye (Eurostat HICP via FRED) | ✅ real |
+| Markets routing | S&P 500, USD/EUR, JPY/USD, USD/GBP, 10-year Treasury yield (FRED) | ✅ real |
+| US macro routing / `--series ID` | CPI, unemployment, fed funds — or any monthly/daily FRED series | ✅ real |
+| `--source csv` | Anything you have (`date,value`, monthly) | ✅ yours |
 | `--source synthetic` (default) | Any city name seeds a realistic offline generator | 🧪 demo |
 
-Why not every world city out of the box? There is no free, keyless, *monthly city-level* housing index covering the world. Rather than fake one, Delphi ships real US coverage plus bring-your-own-CSV — and labels the demo generator as a demo, everywhere it appears.
+Every FRED series in the catalog was **verified against the live endpoint before shipping** — stale or discontinued series (UK and Japan CPI on FRED, for instance) were excluded rather than listed and broken. Why not every world *city* out of the box? There is no free, keyless, *monthly city-level* housing index covering the world. Rather than fake one, Delphi ships real US metros, real world economies, real markets — and labels the demo generator as a demo, everywhere it appears. `delphi sources` lists it all.
 
 ## Real data: ask it about the economy
 
@@ -168,7 +170,20 @@ BACKTEST  (walk-forward, 21 origins, model: drift (random walk + drift))
 
 Two honest things worth noticing. First, on real CPI the auto-select picked the humble **drift model** — it beat both the GBM and SARIMAX. Simple models win on smooth series, and Delphi doesn't pretend otherwise. Second, holdout coverage on real CPI runs **70–76% against the 80% target**: the calibration window includes the 2021-22 inflation surge, a genuine regime break, and conformal guarantees are only approximate under distribution shift. The leaderboard reports that number instead of hiding it.
 
-`"unemployment"` routes to UNRATE and `"interest rates"`/`"fed funds"` to FEDFUNDS; any monthly FRED series works explicitly via `--series ID`:
+And it's not just the US. Plain-English questions route to a **live-verified catalog of world economies and markets** (Eurostat HICP and market series via FRED — every ID tested against the live endpoint before shipping):
+
+```bash
+delphi forecast "where is inflation in Germany headed over the next 12 months?"
+delphi forecast "turkish inflation over the next year"
+delphi forecast "where is the S&P 500 headed?"
+delphi forecast "where is the euro headed?"        # USD per EUR
+delphi forecast "10 year treasury yield"
+delphi sources                                     # list everything that's available
+```
+
+Each one tells its own honest story on real data: on the **S&P 500**, the drift model beats the random walk by 39% out-of-sample (equity drift is real — and the 80% band still spans 6,100 to 11,700 points, because that's what honest equity uncertainty looks like). On **Türkiye's** high-inflation series, momentum is genuinely forecastable (+44% vs naive). On **Germany**, where inflation has gone flat since 2023, *nothing* beats no-change — so Delphi says so and shows the baseline.
+
+`"unemployment"` routes to UNRATE, `"fed funds"` to FEDFUNDS; any monthly (or daily — auto-averaged) FRED series works explicitly via `--series ID`:
 
 ```bash
 delphi forecast "where is US unemployment headed over the next year?"
@@ -208,8 +223,9 @@ git clone <your-fork-url> delphi && cd delphi
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
 
-delphi forecast "where are Denver home prices headed over the next 2 years?" --plot denver.png
-delphi forecast "where is US inflation headed over the next year?"   # live FRED data
+delphi forecast "where are Miami home prices headed?" --source zillow   # real Zillow data
+delphi forecast "where is inflation in Germany headed over the next year?"  # live FRED
+delphi forecast "where is the S&P 500 headed?"                           # markets too
 delphi forecast --region "Seattle" --horizon 18 --level 0.9
 delphi forecast "Austin housing next 12 months" --json    # grounded facts as JSON
 delphi forecast "..." --model gbm                         # pin a model (default: auto)

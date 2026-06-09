@@ -228,6 +228,37 @@ def test_zillow_live_or_skip():
     assert (s.values.to_numpy() > 0).all()
 
 
+def test_question_routing_world_and_markets():
+    from delphi.cli import _route_series
+
+    assert _route_series("where is inflation in Germany headed?") == "CP0000DEM086NEST"
+    assert _route_series("turkish inflation next year") == "CP0000TRM086NEST"
+    assert _route_series("euro area inflation") == "CP0000EZ19M086NEST"
+    assert _route_series("where is the euro headed?") == "EXUSEU"
+    assert _route_series("s&p 500 over the next 2 years") == "SP500"
+    assert _route_series("10 year treasury yield") == "GS10"
+    assert _route_series("where is US inflation headed?") == "CPIAUCSL"
+    assert _route_series("where are Austin home prices headed?") is None
+
+
+def test_fred_daily_series_resampled_to_monthly(tmp_path, monkeypatch):
+    import pandas as pd
+
+    import delphi.data as d
+
+    monkeypatch.setattr(d, "CACHE_DIR", tmp_path)
+    dates = pd.date_range("2023-01-02", periods=500, freq="D")  # daily, like SP500
+    (tmp_path / "fred_FAKEDAILY.csv").write_text(
+        "observation_date,FAKEDAILY\n"
+        + "\n".join(f"{dt.date()},{4000 + i:.1f}" for i, dt in enumerate(dates))
+    )
+    s = d.load_series("fred", series_id="FAKEDAILY", n_months=12)
+    assert len(s) == 12
+    assert s.values.index[0].day == 1  # monthly grid
+    # monthly mean of a rising daily series keeps rising
+    assert s.values.iloc[-1] > s.values.iloc[0]
+
+
 def test_fred_live_or_skip():
     import pytest
 
