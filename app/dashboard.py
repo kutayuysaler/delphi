@@ -11,10 +11,21 @@ from delphi.forecast import run_forecast
 from delphi.leaderboard import run_leaderboard
 from delphi.data import load_series
 from delphi.report import grounded_facts, render_plain
-from delphi.viz import make_figure
+from delphi.viz import make_plotly_figure
 
 st.set_page_config(page_title="Delphi — backtested forecasting",
                    page_icon="🔮", layout="wide")
+
+st.markdown("""
+<style>
+  /* hide default Streamlit chrome so it reads as a product, not a script */
+  #MainMenu, footer, [data-testid="stToolbar"], .stDeployButton { display: none; }
+  header[data-testid="stHeader"] { background: transparent; }
+  div.block-container { padding-top: 1.6rem; max-width: 1100px; }
+  [data-testid="stMetricValue"] { font-size: 2.1rem; }
+  [data-testid="stSidebarHeader"] { padding-bottom: 0; }
+</style>
+""", unsafe_allow_html=True)
 
 SERIES_PRESETS = {
     "Housing — pick a region (synthetic, offline)": ("synthetic", None),
@@ -61,7 +72,7 @@ except Exception as exc:
     st.stop()
 
 facts = grounded_facts(fc)
-tab_fc, tab_lb, tab_how = st.tabs(["📈 Forecast", "🏁 Model bake-off", "🧠 How it works"])
+tab_fc, tab_lb, tab_how = st.tabs(["Forecast", "Model bake-off", "How it works"])
 
 
 def _compact(v: float) -> str:
@@ -91,8 +102,10 @@ with tab_fc:
                    "'assume nothing changes'. Positive = it earned its keep.")
     c3.caption(f"model: {facts['model']}")
 
-    st.pyplot(make_figure(fc), use_container_width=True)
-    st.info(f"**In plain English** — {render_plain(facts)}")
+    st.plotly_chart(make_plotly_figure(fc), use_container_width=True,
+                    config={"displayModeBar": False})
+    with st.container(border=True):
+        st.markdown(f"**In plain English** — {render_plain(facts)}")
 
     if facts["skill_vs_naive"] <= 0:
         st.warning("The lazy no-change guess beat this model in the backtest. "
@@ -104,7 +117,7 @@ with tab_lb:
     st.dataframe(
         [
             {
-                "model": r["model"],
+                "model": ("★ " if i == 0 else "") + r["model"],
                 "typical miss (MAPE)": (f"{r['mape']:.2f}%" if r["mape"] == r["mape"]
                                         and r["mape"] != float("inf") else "diverged"),
                 "MASE": (f"{r['mase']:.2f}" if r["mase"] == r["mase"]
@@ -115,7 +128,7 @@ with tab_lb:
                 f"{int(round(level*100))}% holdout coverage": (
                     f"{r['coverage']:.1f}%" if r["coverage"] == r["coverage"] else "n/a"),
             }
-            for r in rows
+            for i, r in enumerate(rows)
         ],
         use_container_width=True, hide_index=True,
     )

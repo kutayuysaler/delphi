@@ -21,7 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 llm = ["anthropic>=0.40"]        # optional LLM narrative layer
-app = ["streamlit>=1.30"]        # streamlit dashboard
+app = ["streamlit>=1.30", "plotly>=5.18"]  # interactive dashboard
 realdata = ["requests>=2.28"]    # Zillow ZHVI loader
 dev = ["pytest>=7"]
 

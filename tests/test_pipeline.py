@@ -63,6 +63,17 @@ def test_report_has_plain_english_section():
     assert f"{facts['naive_mape']:.1f}%" in plain
 
 
+def test_plotly_figure_builds():
+    import pytest
+
+    pytest.importorskip("plotly")
+    from delphi.viz import make_plotly_figure
+
+    fc = run_forecast(source="synthetic", region="Testville", model="gbm")
+    fig = make_plotly_figure(fc)
+    assert len(fig.data) == 4  # band edge, band fill, history, forecast
+
+
 def test_pinball_loss_runs():
     a = np.array([100.0, 101.0, 102.0])
     lo = np.array([95.0, 96.0, 97.0])

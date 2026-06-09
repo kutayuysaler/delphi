@@ -90,3 +90,65 @@ def plot_forecast(fc: Forecast, path: str, lookback: int = 48) -> str:
     fig.savefig(path, dpi=130)
     plt.close(fig)
     return path
+
+
+def make_plotly_figure(fc: Forecast, lookback: int = 48):
+    """Interactive dark-native chart for the dashboard (requires plotly).
+
+    Transparent backgrounds so it sits on the app's own dark surface; hover
+    gives exact values; the forecast trace starts from the last observation so
+    the seam reads as one continuous path.
+    """
+    import plotly.graph_objects as go
+
+    y = fc.series.values
+    hist = y.iloc[-lookback:] if len(y) > lookback else y
+    last_t, last_v = y.index[-1], float(y.iloc[-1])
+    metrics = fc.validation_metrics or fc.backtest.metrics
+    skill = metrics["skill_vs_naive"]
+    pct = int(round(fc.level * 100))
+    vfmt = ",.0f" if abs(float(fc.point[-1])) >= 100 else ",.2f"
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=list(fc.index), y=list(fc.upper), mode="lines",
+        line=dict(width=0), hoverinfo="skip", showlegend=False))
+    fig.add_trace(go.Scatter(
+        x=list(fc.index), y=list(fc.lower), mode="lines", fill="tonexty",
+        fillcolor="rgba(96,165,250,0.15)", line=dict(width=0),
+        name=f"{pct}% band (real past misses)",
+        hovertemplate=f"%{{y:{vfmt}}}<extra>band edge</extra>"))
+    fig.add_trace(go.Scatter(
+        x=list(hist.index), y=list(hist.to_numpy()), mode="lines",
+        name="history", line=dict(color="#cbd5e1", width=2.2),
+        hovertemplate=f"%{{y:{vfmt}}}<extra>history</extra>"))
+    fig.add_trace(go.Scatter(
+        x=[last_t, *fc.index], y=[last_v, *fc.point], mode="lines",
+        name="forecast", line=dict(color="#60a5fa", width=3),
+        hovertemplate=f"%{{y:{vfmt}}}<extra>forecast</extra>"))
+
+    fig.add_shape(type="line", x0=last_t, x1=last_t, y0=0, y1=1,
+                  yref="paper", line=dict(color="rgba(148,163,184,0.45)",
+                                          width=1, dash="dash"))
+    fig.add_annotation(x=fc.index[-1], y=float(fc.point[-1]),
+                       text=f"<b>{float(fc.point[-1]):{vfmt}}</b>",
+                       showarrow=False, xanchor="left", xshift=10,
+                       font=dict(color="#60a5fa", size=14))
+
+    verdict = (f"beats the random walk by {skill:.0f}% MAE" if skill > 0
+               else "does NOT beat a random walk")
+    fig.update_layout(
+        title=dict(text=f"{fc.series.name}  ·  walk-forward: {verdict}",
+                   font=dict(size=13, color="#94a3b8"), x=0.01),
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.04, x=0,
+                    font=dict(size=11)),
+        margin=dict(l=10, r=80, t=70, b=10),
+        height=470,
+        xaxis=dict(gridcolor="rgba(148,163,184,0.10)", zeroline=False),
+        yaxis=dict(gridcolor="rgba(148,163,184,0.10)", zeroline=False,
+                   title=fc.series.units or None),
+    )
+    return fig
