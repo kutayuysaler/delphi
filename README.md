@@ -1,5 +1,9 @@
 # Delphi
 
+[![tests](https://github.com/kutayuysaler/delphi/actions/workflows/ci.yml/badge.svg)](https://github.com/kutayuysaler/delphi/actions/workflows/ci.yml)
+![python](https://img.shields.io/badge/python-3.10%2B-3b82f6)
+![license](https://img.shields.io/badge/license-MIT-22c55e)
+
 **A forecasting agent that refuses to predict without backtesting.**
 
 Most forecasting demos hand you a confident line into the future and hope you don't ask how it did in the past. Delphi does the opposite: ask it a plain-English question, and it returns a forecast that ships with **calibrated prediction intervals**, a **walk-forward backtest**, and a **grounded report whose every number is computed from the data** — never invented. If the model can't beat a random walk, the report says so.

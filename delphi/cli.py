@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 
@@ -132,7 +133,8 @@ def _cmd_forecast(args) -> int:
     if args.json:
         print(json.dumps(facts, indent=2))
     else:
-        print(render_text(facts))
+        use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+        print(render_text(facts, color=bool(use_color)))
 
     if args.llm:
         from .agent.llm import narrate

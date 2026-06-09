@@ -124,20 +124,30 @@ def render_plain(f: dict) -> str:
     return " ".join(sentences)
 
 
-def render_text(f: dict) -> str:
-    """A plain-text, fully grounded forecast report."""
-    verdict = "beats" if f["skill_vs_naive"] > 0 else "does NOT beat"
+def render_text(f: dict, color: bool = False) -> str:
+    """A plain-text, fully grounded forecast report. ``color=True`` adds ANSI
+    styling for terminals (the content is byte-identical otherwise)."""
+    if color:
+        def C(s: str, code: str) -> str:
+            return f"\033[{code}m{s}\033[0m"
+    else:
+        def C(s: str, code: str) -> str:
+            return s
+    BOLD, GREEN, RED, DIM = "1", "32", "31", "2"
+
+    beats = f["skill_vs_naive"] > 0
+    verdict = "beats" if beats else "does NOT beat"
     pct = int(round(f["level"] * 100))
     lines = [
         f"Question: {f['question'] or '(none — using region/horizon flags)'}",
         f"Series:   {f['series_name']}  [source: {f['source']}]",
         f"History:  {f['n_obs']} months, {f['history_start']} -> {f['history_end']}",
         "",
-        "IN PLAIN ENGLISH",
+        C("IN PLAIN ENGLISH", BOLD),
         textwrap.fill(render_plain(f), width=76,
                       initial_indent="  ", subsequent_indent="  "),
         "",
-        f"FORECAST  ({f['horizon']} months -> {f['forecast_end_date']})",
+        C(f"FORECAST  ({f['horizon']} months -> {f['forecast_end_date']})", BOLD),
         f"  last observed : {_fmt(f['last_value'], f['units'])}",
         f"  point         : {_fmt(f['forecast_value'], f['units'])}  ({f['pct_change']:+.1f}%)",
         f"  {pct}% interval  : {_fmt(f['interval_low'], f['units'])} – {_fmt(f['interval_high'], f['units'])}",
@@ -146,10 +156,11 @@ def render_text(f: dict) -> str:
         lines.append(f"  implied YoY   : {f['yoy_at_horizon_pct']:+.1f}% at horizon end")
     lines += [
         "",
-        f"BACKTEST  (walk-forward, {f['backtest_origins']} origins, model: {f['model']})",
+        C(f"BACKTEST  (walk-forward, {f['backtest_origins']} origins, model: {f['model']})", BOLD),
         f"  MAPE          : {f['mape']:.2f}%   (random walk: {f['naive_mape']:.2f}%)",
         f"  MASE          : {f['mase']:.2f}    (random walk: {f['naive_mase']:.2f}; lower is better)",
-        f"  verdict       : model {verdict} the random-walk forecast by {f['skill_vs_naive']:.1f}% MAE",
+        C(f"  verdict       : model {verdict} the random-walk forecast by {f['skill_vs_naive']:.1f}% MAE",
+          GREEN if beats else RED),
     ]
     if f.get("model_selection", "").startswith("auto"):
         if f.get("metrics_scope") == "validation":
@@ -173,13 +184,13 @@ def render_text(f: dict) -> str:
     ]
     if f.get("interval_method") == "conformal":
         lines += [
-            f"The {pct}% band is a split-conformal interval (finite-sample corrected)",
-            "built from this model's absolute walk-forward errors at each horizon.",
+            C(f"The {pct}% band is a split-conformal interval (finite-sample corrected)", DIM),
+            C("built from this model's absolute walk-forward errors at each horizon.", DIM),
         ]
     else:
         lines += [
-            f"The {pct}% band is the empirical range of this model's walk-forward",
-            "errors at each horizon — a measured interval, not an assumption.",
+            C(f"The {pct}% band is the empirical range of this model's walk-forward", DIM),
+            C("errors at each horizon — a measured interval, not an assumption.", DIM),
         ]
     return "\n".join(lines)
 
