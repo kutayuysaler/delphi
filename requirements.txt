@@ -5,8 +5,8 @@ scikit-learn>=1.1
 statsmodels>=0.14
 matplotlib>=3.6
 
+# Real data (Zillow US metros, FRED US macro) is stdlib-only — no extra needed.
 # Optional extras (install as needed):
 #   pip install -e '.[llm]'       # LLM narrative via the Anthropic SDK
-#   pip install -e '.[app]'       # Streamlit dashboard
-#   pip install -e '.[realdata]'  # live Zillow ZHVI data
+#   pip install -e '.[app]'       # interactive dashboard (streamlit + plotly)
 #   pip install -e '.[dev]'       # pytest

@@ -13,44 +13,48 @@ Most forecasting demos hand you a confident line into the future and hope you do
 Anyone can draw a line going up and call it a forecast. The hard questions are the ones a forecast usually dodges:
 
 1. **"How wrong are you, typically?"** — Before answering, Delphi rewinds history and makes the same forecast at 21 past moments where it can check the answer. Your forecast arrives with that track record attached.
-2. **"Compared to what?"** — Every model must beat *"assume nothing changes"* (the random walk). Most don't, most of the time. When the lazy guess wins, Delphi tells you instead of hiding it.
+2. **"Compared to what?"** — Every model must beat *"assume nothing changes"* (the random walk). Most don't, most of the time. When nothing beats the lazy guess on data it hadn't seen, Delphi's forecast **is** that baseline, clearly labeled — it refuses to be clever without proof.
 3. **"What's the realistic range?"** — The shaded band isn't a textbook formula; it's sized from the method's *actual past misses*, so "80%" means it really contained the truth about 80% of the time.
 4. **"Which method should forecast?"** — Five compete. The winner is picked on older data and scored on newer data it never saw — like hiring after a work trial, then judging by the first months on the job, not the trial it was coached for.
 
 Every report leads with a plain-English summary; the full quant detail follows for those who want it.
 
+> Real data, no API keys: **~900 US metros** via Zillow, **US macro** (CPI, unemployment, fed funds) via FRED — or **any monthly CSV** you bring. A synthetic demo mode means the whole pipeline also runs offline.
+
+This is a **real forecast of New York home values**, from live Zillow data:
+
 ![Delphi forecast](docs/forecast.png)
 
 ```text
-$ delphi forecast "where are Austin home prices headed over the next 12 months?"
+$ delphi forecast "where are New York home prices headed over the next 12 months?" --source zillow
 
-Question: where are Austin home prices headed over the next 12 months?
-Series:   Austin home value index  [source: synthetic]
-History:  180 months, 2011-07-01 -> 2026-06-01
+Question: where are New York home prices headed over the next 12 months?
+Series:   New York, NY home value (ZHVI)  [source: Zillow ZHVI]
+History:  180 months, 2011-05-01 -> 2026-04-01
 
 IN PLAIN ENGLISH
-  Austin home value index is forecast to rise about 11% over the next 12
-  months, to around 806,573 USD. Based on how wrong this method has actually
-  been before, the true value should land between 762,211 USD and 853,517
-  USD about 80% of the time. Before showing you this, Delphi re-ran the same
-  method at 21 points in the past and compared its predictions to what
-  really happened: it was typically off by 2.1%, versus 6.1% for simply
+  New York, NY home value (ZHVI) is forecast to rise about 3% over the next
+  12 months, to around 740,675 USD. Based on how wrong this method has
+  actually been before, the true value should land between 703,614 USD and
+  779,688 USD about 80% of the time. Before showing you this, Delphi re-ran
+  the same method at 21 points in the past and compared its predictions to
+  what really happened: it was typically off by 1.3%, versus 2.8% for simply
   assuming nothing changes. So the method has earned some trust here — its
-  past misses were 65% smaller than the lazy guess. (5 forecasting methods
+  past misses were 55% smaller than the lazy guess. (5 forecasting methods
   competed for this job on older data; SARIMAX(1,1,1)x(0,1,1,12) won, and
   the track record above comes from newer data it had never seen during the
   tryout.)
 
-FORECAST  (12 months -> 2027-06-01)
-  last observed : 724,960 USD
-  point         : 806,573 USD  (+11.3%)
-  80% interval  : 762,211 USD – 853,517 USD
-  implied YoY   : +11.3% at horizon end
+FORECAST  (12 months -> 2027-04-01)
+  last observed : 718,397 USD
+  point         : 740,675 USD  (+3.1%)
+  80% interval  : 703,614 USD – 779,688 USD
+  implied YoY   : +3.1% at horizon end
 
 BACKTEST  (walk-forward, 21 origins, model: SARIMAX(1,1,1)x(0,1,1,12))
-  MAPE          : 2.10%   (random walk: 6.06%)
-  MASE          : 3.44    (random walk: 9.81; lower is better)
-  verdict       : model beats the random-walk forecast by 65.0% MAE
+  MAPE          : 1.28%   (random walk: 2.84%)
+  MASE          : 3.81    (random walk: 8.48; lower is better)
+  verdict       : model beats the random-walk forecast by 55.1% MAE
   selection     : auto — won the 12 earlier selection origins
   scoring       : metrics above are from the 9 later validation origins
                   (nested selection — no winner's curse in the reported skill)
@@ -59,21 +63,21 @@ The 80% band is a split-conformal interval (finite-sample corrected)
 built from this model's absolute walk-forward errors at each horizon.
 ```
 
-Notice the selection lines: Delphi defaults to `--model auto`, which backtests five candidate forecasters and lets the winner produce the headline forecast — here the classical SARIMAX earned the spot over the ML model. Selection is **nested**: the winner is picked on the *earlier* backtest origins, and the skill you're shown comes from *later* origins it was never selected on. (On this series that honesty costs ~2 points of reported skill — 65.0% instead of 67.3% — which is exactly the winner's-curse optimism a naive setup would have quietly pocketed.)
+Notice the selection lines: Delphi defaults to `--model auto`, which backtests five candidate forecasters and lets the winner produce the headline forecast — on real New York data the classical SARIMAX earned the spot over the ML model, with a +55% out-of-sample edge. Selection is **nested**: the winner is picked on the *earlier* backtest origins, and the skill you're shown comes from *later* origins it was never selected on — so there is no winner's-curse optimism in that number.
 
 And every model has to survive the same gauntlet — `delphi backtest` ranks them all through an identical walk-forward eval, including an *out-of-sample* check that the intervals keep their promised coverage:
 
 ```text
-$ delphi backtest "where are Austin home prices headed over the next 12 months?"
+$ delphi backtest "New York housing" --source zillow
 
-WALK-FORWARD LEADERBOARD  (Austin home value index, h=12 months, 21 origins)
+WALK-FORWARD LEADERBOARD  (New York, NY home value (ZHVI), h=12 months, 21 origins)
 model                           MAPE   MASE  vs naive  80% holdout cov.
 -----------------------------------------------------------------------
-SARIMAX(1,1,1)x(0,1,1,12)      1.72%   2.24    +67.3%             90.7%
-drift (random walk + drift)    2.24%   2.86    +58.3%             85.2%
-gradient-boosted momentum      2.40%   2.94    +57.1%             97.2%
-naive (random walk)            5.40%   6.85     +0.0%             77.8%
-seasonal naive                 9.60%  12.15    -77.4%             64.8%
+SARIMAX(1,1,1)x(0,1,1,12)      1.24%   3.20    +55.0%             93.5%
+drift (random walk + drift)    1.42%   3.68    +48.3%            100.0%
+gradient-boosted momentum      1.55%   4.13    +42.0%             90.7%
+naive (random walk)            2.73%   7.11     +0.0%             99.1%
+seasonal naive                 4.87%  12.65    -77.9%             75.0%
 
 vs naive = % lower MAE than the random-walk forecast at the same horizon.
 holdout cov. = how often later origins landed inside the 80% finite-
@@ -81,7 +85,45 @@ sample conformal band built from earlier origins only — an honest,
 out-of-sample calibration check.
 ```
 
-(Yes — on this smooth series the classical SARIMAX beats the ML model. The leaderboard exists precisely so the headline model has to *earn* its spot rather than be assumed.)
+(Real data, and the classical SARIMAX beats the ML model. The leaderboard exists precisely so the headline model has to *earn* its spot rather than be assumed.)
+
+## When nothing works, Delphi says so
+
+The same command on **Austin** — a market that boomed in 2021 and busted in 2022 — produces the most honest output in this README. Every model that won the tryout fell apart on validation data, so Delphi *declines to be clever*:
+
+![Austin: no model earned the right to forecast](docs/austin_honest.png)
+
+```text
+$ delphi forecast "where are Austin home prices headed over the next 12 months?" --source zillow
+
+IN PLAIN ENGLISH
+  Austin, TX home value (ZHVI) is forecast to stay roughly flat over the
+  next 12 months, to around 430,490 USD. Based on how wrong this method has
+  actually been before, the true value should land between 350,661 USD and
+  528,492 USD about 80% of the time. ... All 5 forecasting methods competed
+  — and none kept a real edge over simply assuming no change on data they
+  hadn't seen. So rather than pretend, this forecast IS that humble
+  no-change baseline, with honestly-sized uncertainty around it.
+
+BACKTEST  (walk-forward, 21 origins, model: naive (random walk))
+  verdict       : no candidate beat the random walk out-of-sample
+  selection     : auto — the selection winner LOST its edge on the 9
+                  validation origins, so Delphi declines to be clever:
+                  this forecast is the no-change baseline, stated plainly.
+```
+
+Across real metros this split is the norm, not the exception: New York (+55%), Chicago (+23%), Miami (+15%) have genuine out-of-sample skill; Austin, Phoenix, Dallas and the national index don't, and Delphi says so. A forecasting tool that can't tell you *when it doesn't work* can't be trusted when it says it does.
+
+## Where the data comes from
+
+| Source | Coverage | Real? |
+|---|---|---|
+| `--source zillow` | ~900 US metros, monthly since 2000 (Zillow ZHVI, keyless) | ✅ real |
+| FRED routing / `--series ID` | US macro: CPI, unemployment, fed funds, any monthly FRED series (keyless) | ✅ real |
+| `--source csv` | Anything you have — a non-US city, revenue, traffic (`date,value`, monthly) | ✅ yours |
+| `--source synthetic` (default) | Any city name seeds a realistic offline generator | 🧪 demo |
+
+Why not every world city out of the box? There is no free, keyless, *monthly city-level* housing index covering the world. Rather than fake one, Delphi ships real US coverage plus bring-your-own-CSV — and labels the demo generator as a demo, everywhere it appears.
 
 ## Real data: ask it about the economy
 
@@ -157,6 +199,7 @@ There are a hundred "predict the price" repos. Delphi is built around three comm
 | **Conformal interval** | A range sized from the method's *actual past misses* (with a small-sample safety correction), instead of a textbook ±σ assumption. That's why "80%" is a checked claim, not a vibe. |
 | **Holdout coverage** | The check itself: build the band from earlier origins only, then count how often later reality landed inside. If an "80%" band covers 50%, you'd see it in the leaderboard. |
 | **Nested selection** | The model that forecasts is picked on older data and scored on newer data it never saw — like judging a hire by their first months on the job, not by the work trial they were coached for. Removes "winner's curse" optimism. |
+| **Fallback to baseline** | If the tryout winner shows *no* edge over "nothing changes" on its validation data, Delphi's forecast becomes the no-change baseline itself, clearly labeled. Refusing to be clever without proof is a feature. |
 
 ## Quickstart
 
@@ -177,9 +220,9 @@ delphi backtest "Austin housing next 12 months"           # model leaderboard
 Optional extras:
 
 ```bash
-pip install -e '.[app]'       # Streamlit dashboard:  streamlit run app/dashboard.py
-pip install -e '.[realdata]'  # live Zillow ZHVI:     delphi forecast --source zillow --region "Austin, TX"
-pip install -e '.[llm]'       # LLM narrative:        delphi forecast "..." --llm   (needs ANTHROPIC_API_KEY)
+pip install -e '.[app]'       # interactive dashboard:  streamlit run app/dashboard.py
+pip install -e '.[llm]'       # LLM narrative:           delphi forecast "..." --llm   (needs ANTHROPIC_API_KEY)
+# real data (Zillow, FRED) needs no extra — it's stdlib-only
 ```
 
 ## How it works

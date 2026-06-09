@@ -104,41 +104,43 @@ def load_csv(csv_path: str) -> Series:
     return Series(values=s, name=Path(csv_path).stem, units="", source=f"csv:{csv_path}")
 
 
-def fetch_zillow(region_query: str, cache: bool = True) -> Series:
-    """Download Zillow's metro ZHVI (all homes, smoothed & seasonally adjusted).
+ZHVI_URL = (
+    "https://files.zillowstatic.com/research/public_csvs/zhvi/"
+    "Metro_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv"
+)
 
-    Public CSV — no API key, but requires network and ``requests``. Kept off
-    the default path so the synthetic source remains the zero-config default.
-    Matching is a case-insensitive substring against Zillow's ``RegionName``.
+
+def fetch_zillow(region_query: str, cache: bool = True, timeout: int = 60) -> Series:
+    """Real US metro home values from Zillow's public ZHVI file (~900 metros,
+    monthly since 2000). Keyless, stdlib-only, cached (~4 MB download once).
+
+    Matching is a case-insensitive substring against Zillow's ``RegionName``
+    (e.g. "Austin" -> "Austin, TX"); Zillow pre-sorts by metro size, so the
+    first match is the biggest. Zillow's dates are month-END — they are
+    normalized to the month-start grid the rest of Delphi uses.
     """
-    try:
-        import requests
-    except ImportError as exc:  # pragma: no cover - optional dependency
-        raise RuntimeError("pip install 'delphi[realdata]' to use --source zillow") from exc
+    import urllib.request
 
-    url = (
-        "https://files.zillowstatic.com/research/public_csvs/zhvi/"
-        "Metro_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv"
-    )
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / "zillow_metro_zhvi.csv"
-    if cache and cache_path.exists():
-        raw = pd.read_csv(cache_path)
-    else:
-        resp = requests.get(url, timeout=60)
-        resp.raise_for_status()
-        cache_path.write_bytes(resp.content)
-        raw = pd.read_csv(cache_path)
+    path = CACHE_DIR / "zillow_metro_zhvi.csv"
+    if not (cache and path.exists()):
+        req = urllib.request.Request(ZHVI_URL, headers={"User-Agent": "delphi-forecast/0.1"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            path.write_bytes(resp.read())
 
-    meta_cols = [c for c in raw.columns if not c[:4].isdigit()]
+    raw = pd.read_csv(path)
     matches = raw[raw["RegionName"].str.contains(region_query, case=False, na=False)]
     if matches.empty:
-        raise ValueError(f"no Zillow metro matched {region_query!r}")
+        raise ValueError(
+            f"no Zillow metro matched {region_query!r} — Zillow covers US metros "
+            "only (try 'Austin, TX'). For other cities, use the synthetic demo "
+            "or bring your own data with --source csv."
+        )
     row = matches.iloc[0]
-    date_cols = [c for c in raw.columns if c not in meta_cols]
+    date_cols = [c for c in raw.columns if c[:4].isdigit()]
+    idx = pd.to_datetime(date_cols).to_period("M").to_timestamp()  # month-end -> MS grid
     s = (
-        pd.Series(row[date_cols].to_numpy(dtype=float),
-                  index=pd.to_datetime(date_cols))
+        pd.Series(row[date_cols].to_numpy(dtype=float), index=idx)
         .dropna()
         .sort_index()
         .asfreq("MS")

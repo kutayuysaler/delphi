@@ -129,6 +129,43 @@ def test_auto_select_uses_nested_selection_winner():
     assert facts["mae"] != fc.backtest.metrics["mae"]
 
 
+def test_auto_select_falls_back_to_naive_when_winner_fails_validation():
+    import numpy as np
+
+    from delphi.backtest import walk_forward
+    from delphi.data import load_series
+    from delphi.forecast import _auto_select
+    from delphi.models import NaiveForecaster
+
+    series = load_series("synthetic", "Fallbackton", 180)
+
+    class CheatThenCrash:
+        """Near-perfect on selection origins (train < 120), awful afterwards —
+        guaranteed to win selection and fail validation."""
+
+        name = "cheat-then-crash"
+
+        def fit(self, y):
+            self._y = y
+            return self
+
+        def predict(self, h):
+            last = float(self._y.iloc[-1])
+            if len(self._y) < 120:  # selection era: forecast ~truth (tiny error)
+                return np.repeat(last, h) * 1.0001
+            return np.repeat(last * 3.0, h)  # validation era: catastrophic
+
+    results = [
+        (CheatThenCrash, walk_forward(series, CheatThenCrash)),
+        (NaiveForecaster, walk_forward(series, NaiveForecaster)),
+    ]
+    n = results[0][1].n_origins
+    k = max(2, int(n * 0.6))
+    factory, bt, vm, vn, fallback = _auto_select(results, k)
+    assert fallback is True
+    assert factory is NaiveForecaster
+
+
 def test_metrics_on_full_slice_matches_aggregate():
     from delphi.backtest import metrics_on, walk_forward
     from delphi.data import load_series
@@ -155,6 +192,39 @@ def test_fred_parses_cached_csv(tmp_path, monkeypatch):
     s = d.load_series("fred", series_id="FAKE", n_months=48)
     assert len(s) == 48
     assert "FAKE" in s.name
+    assert (s.values.to_numpy() > 0).all()
+
+
+def test_zillow_parses_cached_csv(tmp_path, monkeypatch):
+    import pandas as pd
+
+    import delphi.data as d
+
+    monkeypatch.setattr(d, "CACHE_DIR", tmp_path)
+    dates = pd.date_range("2015-01-31", periods=48, freq="ME")  # month-END, like Zillow
+    header = ("RegionID,SizeRank,RegionName,RegionType,StateName,"
+              + ",".join(dt.strftime("%Y-%m-%d") for dt in dates))
+    row = ('1,1,"Testopolis, TX",msa,TX,'
+           + ",".join(str(200_000 + i * 500) for i in range(48)))
+    (tmp_path / "zillow_metro_zhvi.csv").write_text(header + "\n" + row + "\n")
+
+    s = d.load_series("zillow", "Testopolis", 36)
+    assert len(s) == 36
+    assert "Testopolis" in s.name
+    assert s.values.index[0].day == 1  # month-end dates normalized to month-start
+
+
+def test_zillow_live_or_skip():
+    import pytest
+
+    from delphi.data import load_series
+
+    try:
+        s = load_series("zillow", "Austin", 120)
+    except Exception as exc:
+        pytest.skip(f"Zillow unreachable from this environment: {exc}")
+    assert len(s) == 120
+    assert "Austin" in s.name
     assert (s.values.to_numpy() > 0).all()
 
 

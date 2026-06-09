@@ -58,6 +58,7 @@ def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
         "interval_high": float(fc.upper[-1]),
         "model": fc.model_name,
         "candidates": fc.selected_from,
+        "fallback_to_naive": fc.fallback_to_naive,
         "model_selection": (
             f"auto (best walk-forward MAE of {fc.selected_from} candidates)"
             if fc.selected_from else "fixed"
@@ -105,7 +106,14 @@ def render_plain(f: dict) -> str:
          f"to what really happened: it was typically off by {f['mape']:.1f}%, versus "
          f"{f['naive_mape']:.1f}% for simply assuming nothing changes."),
     ]
-    if f["skill_vs_naive"] > 0:
+    if f.get("fallback_to_naive"):
+        sentences.append(
+            f"All {f['candidates']} forecasting methods competed — and none kept a real "
+            "edge over simply assuming no change on data they hadn't seen. So rather "
+            "than pretend, this forecast IS that humble no-change baseline, with "
+            "honestly-sized uncertainty around it."
+        )
+    elif f["skill_vs_naive"] > 0:
         sentences.append(
             f"So the method has earned some trust here — its past misses were "
             f"{f['skill_vs_naive']:.0f}% smaller than the lazy guess."
@@ -115,7 +123,8 @@ def render_plain(f: dict) -> str:
             "Honestly, the lazy no-change guess did better in the past — "
             "treat this forecast with extra skepticism."
         )
-    if f.get("metrics_scope") == "validation" and f.get("candidates"):
+    if (f.get("metrics_scope") == "validation" and f.get("candidates")
+            and not f.get("fallback_to_naive")):
         sentences.append(
             f"({f['candidates']} forecasting methods competed for this job on older "
             f"data; {f['model']} won, and the track record above comes from newer "
@@ -159,11 +168,24 @@ def render_text(f: dict, color: bool = False) -> str:
         C(f"BACKTEST  (walk-forward, {f['backtest_origins']} origins, model: {f['model']})", BOLD),
         f"  MAPE          : {f['mape']:.2f}%   (random walk: {f['naive_mape']:.2f}%)",
         f"  MASE          : {f['mase']:.2f}    (random walk: {f['naive_mase']:.2f}; lower is better)",
-        C(f"  verdict       : model {verdict} the random-walk forecast by {f['skill_vs_naive']:.1f}% MAE",
-          GREEN if beats else RED),
+        (C("  verdict       : no candidate beat the random walk out-of-sample", RED)
+         if f.get("fallback_to_naive") else
+         C(f"  verdict       : model {verdict} the random-walk forecast by {f['skill_vs_naive']:.1f}% MAE",
+           GREEN if beats else RED)),
     ]
     if f.get("model_selection", "").startswith("auto"):
-        if f.get("metrics_scope") == "validation":
+        if f.get("fallback_to_naive"):
+            k, v = f["selection_split"]
+            lines.append(
+                C(f"  selection     : auto — the selection winner LOST its edge on the {v}", RED)
+            )
+            lines.append(
+                C("                  validation origins, so Delphi declines to be clever:", RED)
+            )
+            lines.append(
+                C("                  this forecast is the no-change baseline, stated plainly.", RED)
+            )
+        elif f.get("metrics_scope") == "validation":
             k, v = f["selection_split"]
             lines.append(
                 f"  selection     : auto — won the {k} earlier selection origins"

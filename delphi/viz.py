@@ -57,10 +57,12 @@ def make_figure(fc: Forecast, lookback: int = 48):
     )
     ax.set_xlim(hist.index[0], fc.index[-1] + pd.DateOffset(months=max(3, fc.horizon // 3)))
 
-    verdict = (
-        f"beats the random walk by {skill:.0f}% MAE"
-        if skill > 0 else "does NOT beat a random walk — skepticism advised"
-    )
+    if getattr(fc, "fallback_to_naive", False):
+        verdict = "no model beat the random walk — showing the no-change baseline"
+    elif skill > 0:
+        verdict = f"beats the random walk by {skill:.0f}% MAE"
+    else:
+        verdict = "does NOT beat a random walk — skepticism advised"
     ax.set_title(
         f"{fc.horizon}-month forecast · {fc.model_name} · "
         f"walk-forward backtest: {verdict}",
@@ -79,7 +81,8 @@ def make_figure(fc: Forecast, lookback: int = 48):
     ax.legend(loc="upper left", frameon=False, fontsize=9)
 
     fig.text(0.065, 0.015,
-             "Delphi — the forecasting agent that refuses to predict without backtesting",
+             "Delphi — the forecasting agent that refuses to predict without backtesting"
+             f"  ·  data: {fc.series.source}",
              fontsize=8, color=MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 0.93))
     return fig
@@ -135,10 +138,15 @@ def make_plotly_figure(fc: Forecast, lookback: int = 48):
                        showarrow=False, xanchor="left", xshift=10,
                        font=dict(color="#60a5fa", size=14))
 
-    verdict = (f"beats the random walk by {skill:.0f}% MAE" if skill > 0
-               else "does NOT beat a random walk")
+    if getattr(fc, "fallback_to_naive", False):
+        verdict = "no model beat the random walk — showing the no-change baseline"
+    elif skill > 0:
+        verdict = f"beats the random walk by {skill:.0f}% MAE"
+    else:
+        verdict = "does NOT beat a random walk"
     fig.update_layout(
-        title=dict(text=f"{fc.series.name}  ·  walk-forward: {verdict}",
+        title=dict(text=f"{fc.series.name}  ·  {fc.series.source}  ·  "
+                        f"walk-forward: {verdict}",
                    font=dict(size=13, color="#94a3b8"), x=0.01),
         template="plotly_dark",
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
