@@ -2,6 +2,7 @@
 numpy>=1.23
 pandas>=1.5
 scikit-learn>=1.1
+statsmodels>=0.14
 matplotlib>=3.6
 
 # Optional extras (install as needed):

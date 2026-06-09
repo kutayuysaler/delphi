@@ -49,6 +49,57 @@ class DriftForecaster:
         return np.exp(self._last + self._slope * steps)
 
 
+class SeasonalNaiveForecaster:
+    """Repeat the value from 12 months ago. The seasonality-aware baseline."""
+
+    name = "seasonal naive"
+
+    def fit(self, y: pd.Series) -> "SeasonalNaiveForecaster":
+        self._hist = list(y.to_numpy(dtype=float))
+        return self
+
+    def predict(self, h: int) -> np.ndarray:
+        hist = list(self._hist)
+        out = []
+        for _ in range(h):
+            out.append(hist[-12] if len(hist) >= 12 else hist[-1])
+            hist.append(out[-1])
+        return np.asarray(out)
+
+
+class SARIMAXForecaster:
+    """Classical econometric benchmark: SARIMAX(1,1,1)x(0,1,1,12) on log levels.
+
+    Differencing handles the trend, the seasonal MA term the annual cycle.
+    Imported lazily so the rest of the package works without statsmodels.
+    """
+
+    name = "SARIMAX(1,1,1)x(0,1,1,12)"
+
+    def fit(self, y: pd.Series) -> "SARIMAXForecaster":
+        import warnings
+
+        from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self._res = SARIMAX(
+                np.log(y.to_numpy(dtype=float)),
+                order=(1, 1, 1),
+                seasonal_order=(0, 1, 1, 12),
+                enforce_stationarity=False,
+                enforce_invertibility=False,
+            ).fit(disp=False)
+        return self
+
+    def predict(self, h: int) -> np.ndarray:
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return np.exp(np.asarray(self._res.forecast(h)))
+
+
 class GBMForecaster:
     """Gradient-boosted trees on lagged log-returns, rolled forward recursively."""
 

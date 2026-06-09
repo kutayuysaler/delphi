@@ -33,6 +33,7 @@ def grounded_facts(fc: Forecast, question: str | None = None) -> dict:
         "interval_low": float(fc.lower[-1]),
         "interval_high": float(fc.upper[-1]),
         "model": fc.model_name,
+        "interval_method": fc.interval_method,
         "backtest_origins": bt.n_origins,
         "mae": bt.metrics["mae"],
         "rmse": bt.metrics["rmse"],
@@ -67,9 +68,17 @@ def render_text(f: dict) -> str:
         f"  MASE          : {f['mase']:.2f}    (random walk: {f['naive_mase']:.2f}; lower is better)",
         f"  verdict       : model {verdict} the random-walk forecast by {f['skill_vs_naive']:.1f}% MAE",
         "",
-        f"The {pct}% band is the empirical range of this model's walk-forward",
-        "errors at each horizon — a measured interval, not an assumption.",
     ]
+    if f.get("interval_method") == "conformal":
+        lines += [
+            f"The {pct}% band is a split-conformal interval (finite-sample corrected)",
+            "built from this model's absolute walk-forward errors at each horizon.",
+        ]
+    else:
+        lines += [
+            f"The {pct}% band is the empirical range of this model's walk-forward",
+            "errors at each horizon — a measured interval, not an assumption.",
+        ]
     return "\n".join(lines)
 
 

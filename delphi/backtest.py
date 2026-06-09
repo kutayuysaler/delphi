@@ -5,6 +5,13 @@ history with an expanding window, scores each origin against what actually
 happened, and benchmarks the model against a random walk. The prediction band
 is then built from those out-of-sample errors — calibrated by construction,
 not assumed.
+
+Interval calibration happens in **log space** (multiplicative bands): on a
+growing price series, level-space (USD) errors scale with the price level, so
+a band calibrated on earlier, cheaper origins would be systematically too
+narrow for later ones. Log errors are scale-free — the band stays the right
+width *in percentage terms* as the series grows. (Delphi's own holdout
+coverage check is what exposes this if you get it wrong.)
 """
 from __future__ import annotations
 
@@ -54,6 +61,7 @@ class BacktestResult:
     horizon: int
     n_origins: int
     errors: np.ndarray          # [n_origins, horizon] of (actual - forecast) at the level
+    log_errors: np.ndarray      # [n_origins, horizon] of log(actual) - log(forecast)
     metrics: dict               # aggregate metrics for the model
     naive_metrics: dict         # aggregate metrics for the random-walk baseline
 
@@ -67,16 +75,22 @@ def walk_forward(
 ) -> BacktestResult:
     """Expanding-window backtest. ``make_forecaster`` is a zero-arg factory."""
     y = series.values
+    if (y.to_numpy(dtype=float) <= 0).any():
+        raise ValueError(
+            "Delphi models positive-valued series (prices, indices); "
+            "got non-positive values"
+        )
     scale = y.to_numpy(dtype=float)
     origins = range(min_train, len(y) - horizon + 1, step)
 
-    errs, actual_all, model_all, naive_all = [], [], [], []
+    errs, log_errs, actual_all, model_all, naive_all = [], [], [], [], []
     for o in origins:
         train = y.iloc[:o]
         actual = y.iloc[o:o + horizon].to_numpy(dtype=float)
         pred = make_forecaster().fit(train).predict(horizon)
         naive = np.repeat(float(train.iloc[-1]), horizon)
         errs.append(actual - pred)
+        log_errs.append(np.log(actual) - np.log(pred))
         actual_all.append(actual)
         model_all.append(pred)
         naive_all.append(naive)
@@ -85,6 +99,7 @@ def walk_forward(
         raise ValueError("not enough history to backtest; lower --n-months or min_train")
 
     errors = np.asarray(errs)
+    log_errors = np.asarray(log_errs)
     a = np.concatenate(actual_all)
     m = np.concatenate(model_all)
     n = np.concatenate(naive_all)
@@ -100,15 +115,68 @@ def walk_forward(
         "mase": mase(a, n, scale),
     }
     return BacktestResult(horizon=horizon, n_origins=len(errs),
-                          errors=errors, metrics=metrics, naive_metrics=naive_metrics)
+                          errors=errors, log_errors=log_errors,
+                          metrics=metrics, naive_metrics=naive_metrics)
 
 
 def intervals_from_backtest(bt: BacktestResult, level: float = 0.80) -> tuple[np.ndarray, np.ndarray]:
-    """Per-horizon empirical (conformal-style) prediction band from walk-forward
-    errors. Distribution-free and calibrated by construction. Returned as
-    *offsets* to add to a point forecast: ``lower = point + lo``, ``upper = point + hi``.
+    """Per-horizon empirical prediction band from walk-forward *log* errors.
+
+    Distribution-free, calibrated by construction, and scale-invariant (the
+    band grows with the level of the series). Returned as multiplicative
+    factors: ``lower = point * lo``, ``upper = point * hi``. Asymmetric —
+    captures any bias in the signed errors.
     """
     alpha = (1 - level) / 2
-    lo = np.quantile(bt.errors, alpha, axis=0)
-    hi = np.quantile(bt.errors, 1 - alpha, axis=0)
+    lo = np.exp(np.quantile(bt.log_errors, alpha, axis=0))
+    hi = np.exp(np.quantile(bt.log_errors, 1 - alpha, axis=0))
     return lo, hi
+
+
+def conformal_factors(bt: BacktestResult, level: float = 0.80) -> tuple[np.ndarray, np.ndarray]:
+    """Split-conformal band with the finite-sample correction, per horizon.
+
+    Conformity score is the absolute walk-forward *log* error; the half-width
+    at each horizon is the ``ceil((n+1)*level)/n`` order statistic of those
+    scores (taken with ``method="higher"``), which guarantees >= ``level``
+    coverage under exchangeability. Walk-forward errors are temporally
+    dependent, so for a time series the guarantee is approximate — but the
+    finite-sample correction makes this the more conservative band. Symmetric
+    in log space: ``lower = point * lo``, ``upper = point * hi``.
+    """
+    n = bt.log_errors.shape[0]
+    q = min(1.0, np.ceil((n + 1) * level) / n)
+    half = np.quantile(np.abs(bt.log_errors), q, axis=0, method="higher")
+    return np.exp(-half), np.exp(half)
+
+
+def holdout_coverage(
+    bt: BacktestResult,
+    level: float = 0.80,
+    calib_frac: float = 0.6,
+    method: str = "conformal",
+) -> float:
+    """Honest coverage estimate: build the band from the *earlier* origins,
+    measure how often the *later* origins' errors fall inside it. Computed on
+    log errors (matching how the bands are built).
+
+    ``method="conformal"`` (default) checks the finite-sample-corrected band —
+    the one that actually makes a falsifiable >= ``level`` coverage claim.
+    ``method="empirical"`` checks plain signed-error quantiles, which with few
+    calibration origins are expected to undercover somewhat. Returns a
+    percentage, or NaN when there are too few origins to split.
+    """
+    n = bt.log_errors.shape[0]
+    k = max(2, int(n * calib_frac))
+    if n - k < 1:
+        return float("nan")
+    calib, test = bt.log_errors[:k], bt.log_errors[k:]
+    if method == "conformal":
+        q = min(1.0, np.ceil((k + 1) * level) / k)
+        half = np.quantile(np.abs(calib), q, axis=0, method="higher")
+        lo, hi = -half, half
+    else:
+        alpha = (1 - level) / 2
+        lo = np.quantile(calib, alpha, axis=0)
+        hi = np.quantile(calib, 1 - alpha, axis=0)
+    return float(((test >= lo) & (test <= hi)).mean() * 100)
