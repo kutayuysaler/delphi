@@ -114,6 +114,48 @@ BACKTEST  (walk-forward, 21 origins, model: naive (random walk))
 
 Across real metros this split is the norm, not the exception: New York (+55%), Chicago (+23%), Miami (+15%) have genuine out-of-sample skill; Austin, Phoenix, Dallas and the national index don't, and Delphi says so. A forecasting tool that can't tell you *when it doesn't work* can't be trusted when it says it does.
 
+## The hard exam: one real year, 20 cities
+
+A backtest is still the method's own homework. So here is a plain exam: hide everything after April 2025, let Delphi forecast 20 big US cities one year ahead, then open the envelope.
+
+```text
+$ python scripts/replay_year.py
+
+city                real price           Delphi range   Delphi off  no change off
+New York, NY           718,397      696,323 - 758,583         1.2%           4.0%
+Los Angeles, CA        969,589    933,632 - 1,128,031         5.8%           0.0%
+Chicago, IL            349,901      316,533 - 361,774         3.3%           4.1%
+Dallas, TX             366,743      342,321 - 403,323         1.3%           3.6%
+Houston, TX            308,211      290,941 - 320,537         0.9%           2.1%
+Washington, DC         582,461      578,416 - 639,957         4.5%           0.5%
+Philadelphia, PA       386,647      375,043 - 411,702         1.6%           2.6%
+Miami, FL              473,725      452,693 - 523,586         2.8%           3.6%
+Atlanta, GA            381,835      332,064 - 389,954         5.8%           2.3%
+Boston, MA             736,881      702,690 - 783,134         0.7%           1.5%
+Phoenix, AZ            448,933      384,994 - 543,084  no forecast           1.9%
+San Francisco, CA    1,145,541  1,127,572 - 1,346,538         7.6%           1.5%
+Riverside, CA          586,623      574,970 - 708,443         8.8%           1.1%
+Detroit, MI            266,496      264,029 - 292,200         4.2%           2.9%
+Seattle, WA            755,116      638,337 - 768,912         7.2%           1.9%
+Minneapolis, MN        391,192      347,010 - 416,127         2.9%           2.0%
+San Diego, CA          943,055    915,015 - 1,135,005         8.1%           1.5%
+Tampa, FL              359,150      322,537 - 378,916         2.7%           3.9%
+Denver, CO             575,130      516,223 - 682,153  no forecast           3.2%
+Baltimore, MD          402,887      381,253 - 423,080         0.3%           0.8%
+
+real price inside the 80% range : 20 of 20
+closer than 'nothing changes'   : 9
+farther than 'nothing changes'  : 9
+refused to name a price         : 2
+```
+
+What this says, without decoration:
+
+- **The range kept its promise.** It aims at 8 in 10, and the real price was inside it in all 20 cities. The bands are on the careful side.
+- **The single best guess is no miracle.** It was closer than "nothing changes" in 9 cities, farther in 9, and in 2 Delphi refused to name a price. A good track record in the backtest did not guarantee a better guess in this one year.
+
+One year is one draw: these cities share one national market, so this is closer to one test than to twenty. You can play the same exam yourself on [kutayuysaler.github.io](https://kutayuysaler.github.io/#more).
+
 ## Where the data comes from
 
 | Source | Coverage | Real? |
@@ -200,7 +242,7 @@ There are a hundred "predict the price" repos. Delphi is built around three comm
 
 1. **It always backtests before it answers — and the backtest picks the forecaster, honestly.** Every forecast is preceded by a walk-forward replay of history, benchmarked against a random walk, and by default (`--model auto`) the winner among five candidates (GBM, SARIMAX, drift, seasonal naive, naive) produces the headline forecast. Selection is **nested**: the winner is chosen on earlier origins and its reported skill comes from later origins it was never selected on — so the skill number carries no winner's-curse optimism. `delphi backtest` shows the full leaderboard.
 2. **Honest, calibrated uncertainty.** The prediction band isn't a textbook ±1.96σ assumption. By default it's a **split-conformal interval with the finite-sample correction**, built from the model's own out-of-sample log errors at each horizon — and its coverage claim is *checked*, not asserted: the leaderboard's holdout column builds the band from earlier origins only and scores it on later ones. Calibration happens in **log space** because on a growing price series level-space (USD) errors scale with the price level; bands calibrated in dollars on cheap early years are systematically too narrow later. (Delphi's own holdout check is what catches that mistake — it's how we caught it.) An asymmetric `--intervals empirical` band is available when you want signed-error quantiles that capture bias.
-3. **Grounded by design.** The report is generated from a dict of computed facts. No figure appears that isn't a backtest metric, a data fact, or a model output. Even the plain-English summary is assembled from those computed numbers, so the friendly version can never drift from the honest one. The optional LLM narrator only ever rewrites *those same facts* into prose — it is structurally incapable of making a number up.
+3. **Grounded by design.** The report is generated from a dict of computed facts. No figure appears that isn't a backtest metric, a data fact, or a model output. Even the plain-English summary is assembled from those computed numbers, so the friendly version can never drift from the honest one. The optional LLM narrator is given only *those same facts* and told to use no other number; the computed report always stays the source of truth.
 
 ## The jargon, translated
 
@@ -219,7 +261,7 @@ There are a hundred "predict the price" repos. Delphi is built around three comm
 ## Quickstart
 
 ```bash
-git clone <your-fork-url> delphi && cd delphi
+git clone https://github.com/kutayuysaler/delphi.git && cd delphi
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
 
@@ -231,6 +273,7 @@ delphi forecast "Austin housing next 12 months" --json    # grounded facts as JS
 delphi forecast "..." --model gbm                         # pin a model (default: auto)
 delphi forecast "..." --intervals empirical               # asymmetric signed-error band
 delphi backtest "Austin housing next 12 months"           # model leaderboard
+python scripts/replay_year.py                             # the 20-city exam above
 ```
 
 Optional extras:
@@ -277,6 +320,7 @@ delphi/
   cli.py          # `delphi forecast ...`, `delphi backtest ...`, FRED question routing
   agent/llm.py    # optional grounded LLM narrative (Anthropic)
 app/dashboard.py  # Streamlit UI
+scripts/replay_year.py  # one real year, 20 cities: what Delphi said, what happened
 tests/            # incl. beats-random-walk, holdout-coverage, auto-select, FRED tests
 ```
 
