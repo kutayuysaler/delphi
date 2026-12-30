@@ -1,6 +1,5 @@
 # Delphi
 
-[![tests](https://github.com/kutayuysaler/delphi/actions/workflows/ci.yml/badge.svg)](https://github.com/kutayuysaler/delphi/actions/workflows/ci.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-3b82f6)
 ![license](https://img.shields.io/badge/license-MIT-22c55e)
 
